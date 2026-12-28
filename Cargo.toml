@@ -17,6 +17,8 @@ doom-store = { path = "crates/doom-store" }
 ed25519-dalek = "3"
 postcard = { version = "1", features = ["use-std"] }
 proptest = "1.12"
+getrandom = "0.3"
+serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 stateright = "0.31"
 tempfile = "3"

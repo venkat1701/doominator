@@ -1,0 +1,355 @@
+//! Two people on two copies of a project, sharing one remote.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tempfile::TempDir;
+
+const AUTH: &str =
+    "def sign_in(user):\n    return user\n\n\n\n\ndef sign_out(user):\n    return None\n";
+
+fn run(dir: &Path, program: &str, args: &[&str]) -> (Option<i32>, String) {
+    let out = Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    (out.status.code(), text)
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    let (code, text) = run(dir, "git", &[&who, args].concat());
+    assert_eq!(code, Some(0), "{args:?}: {text}");
+    text
+}
+
+fn doom(dir: &Path, args: &[&str]) -> String {
+    let (code, text) = run(dir, env!("CARGO_BIN_EXE_doom"), args);
+    assert_eq!(code, Some(0), "{args:?}: {text}");
+    text
+}
+
+fn sync(dir: &Path) -> serde_json::Value {
+    serde_json::from_str(&doom(dir, &["sync", "--json"])).unwrap()
+}
+
+fn kinds(dir: &Path) -> Vec<String> {
+    let todo = sync(dir)["todo"].as_array().unwrap().clone();
+    todo.iter()
+        .map(|t| t["kind"].as_str().unwrap().into())
+        .collect()
+}
+
+struct Team {
+    _all: TempDir,
+    maya: PathBuf,
+    arjun: PathBuf,
+    remote: PathBuf,
+}
+
+fn team() -> Team {
+    let all = tempfile::tempdir().unwrap();
+    let at = |name: &str| all.path().join(name);
+    let (maya, arjun, remote) = (at("maya"), at("arjun"), at("remote.git"));
+    git(
+        all.path(),
+        &["init", "-q", "--bare", "-b", "main", "remote.git"],
+    );
+    git(all.path(), &["clone", "-q", "remote.git", "maya"]);
+    git(&maya, &["switch", "-qc", "main"]);
+    std::fs::write(maya.join("auth.py"), AUTH).unwrap();
+    git(&maya, &["add", "."]);
+    git(&maya, &["commit", "-qm", "start"]);
+    git(&maya, &["push", "-q", "origin", "main"]);
+    git(all.path(), &["clone", "-q", "remote.git", "arjun"]);
+    doom(&maya, &["join", "--name", "Maya"]);
+    doom(&arjun, &["join", "--name", "Arjun"]);
+    Team {
+        _all: all,
+        maya,
+        arjun,
+        remote,
+    }
+}
+
+fn write(dir: &Path, file: &str, text: &str) {
+    std::fs::write(dir.join(file), text).unwrap();
+}
+
+const DEVICE: &str = "from auth import sign_in\n\n\ndef check(user):\n    return sign_in(user)\n";
+
+#[test]
+fn the_one_who_uses_a_renamed_function_adapts_before_anyone_pushes() {
+    let t = team();
+    write(&t.arjun, "auth.py", &AUTH.replace("sign_in", "log_in"));
+    write(&t.maya, "device.py", DEVICE);
+    assert!(kinds(&t.arjun).is_empty());
+    let maya = sync(&t.maya);
+    assert_eq!(maya["todo"][0]["kind"], "adapt", "{maya}");
+    assert!(maya["todo"][0]["text"].as_str().unwrap().contains("log_in"));
+    // The one who made the change has nothing to do, so no tokens are spent.
+    assert!(kinds(&t.arjun).is_empty());
+
+    let test = [
+        "try",
+        "Arjun",
+        "--",
+        "python3",
+        "-c",
+        "import device; device.check(1)",
+    ];
+    let program = env!("CARGO_BIN_EXE_doom");
+    assert_eq!(run(&t.maya, program, &test).0, Some(1));
+    write(&t.maya, "device.py", &DEVICE.replace("sign_in", "log_in"));
+    let (code, text) = run(&t.maya, program, &test);
+    assert_eq!(code, Some(0), "{text}");
+    doom(
+        &t.maya,
+        &[
+            "say",
+            "done",
+            "--to",
+            "Arjun",
+            "--text",
+            "I call log_in now",
+        ],
+    );
+    assert!(kinds(&t.maya).is_empty());
+    assert!(kinds(&t.arjun).is_empty());
+}
+
+#[test]
+fn two_people_on_the_same_function_agree_with_one_exchange() {
+    let t = team();
+    write(
+        &t.maya,
+        "auth.py",
+        &AUTH.replace("return user", "return user.id"),
+    );
+    write(
+        &t.arjun,
+        "auth.py",
+        &AUTH.replace("return user", "return user.name"),
+    );
+    sync(&t.maya);
+    let (arjun, maya) = (kinds(&t.arjun), kinds(&t.maya));
+    // Exactly one of them is asked to speak.
+    let (first, second, to_second, to_first) = if maya == ["propose"] {
+        assert!(arjun.is_empty(), "{arjun:?}");
+        (&t.maya, &t.arjun, "Arjun", "Maya")
+    } else {
+        assert_eq!((arjun, maya), (vec!["propose".into()], vec![]));
+        (&t.arjun, &t.maya, "Maya", "Arjun")
+    };
+    doom(
+        first,
+        &[
+            "say",
+            "propose",
+            "--to",
+            to_second,
+            "--text",
+            "You write it",
+        ],
+    );
+    assert!(kinds(first).is_empty());
+    let asked = sync(second);
+    assert_eq!(asked["todo"][0]["kind"], "answer");
+    assert!(
+        asked["todo"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You write it")
+    );
+    assert!(
+        asked["todo"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("you would write")
+    );
+    doom(second, &["say", "accept", "--to", to_first, "--text", "ok"]);
+    // Only the one who writes it works. The other waits without being woken.
+    assert!(kinds(first).is_empty());
+    assert_eq!(kinds(second), ["do"]);
+    let both = AUTH.replace("return user", "return (user.id, user.name)");
+    write(second, "auth.py", &both);
+    doom(
+        second,
+        &["say", "done", "--to", to_first, "--text", "returns both"],
+    );
+    assert!(kinds(second).is_empty());
+    let last = sync(first);
+    assert_eq!(last["todo"][0]["kind"], "finish");
+    assert!(
+        last["todo"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("returns both")
+    );
+    write(first, "auth.py", AUTH);
+    doom(
+        first,
+        &["say", "done", "--to", to_second, "--text", "took mine out"],
+    );
+    for one in [first, second] {
+        let now = sync(one);
+        assert_eq!(now["people"][0]["state"], "clear", "{now}");
+        assert_eq!(now["todo"].as_array().unwrap().len(), 0);
+    }
+}
+
+#[test]
+fn agents_look_at_a_removal_first_and_can_hand_it_to_the_people() {
+    let t = team();
+    write(
+        &t.maya,
+        "auth.py",
+        &AUTH.replace("return user", "return user.id"),
+    );
+    write(
+        &t.arjun,
+        "auth.py",
+        AUTH.split("\n\n\n\n\n").nth(1).unwrap(),
+    );
+    sync(&t.maya);
+    // It may only be a rename with an edit, which needs nobody's decision.
+    let (arjun, maya) = (kinds(&t.arjun), kinds(&t.maya));
+    let (first, to) = if maya.is_empty() {
+        assert_eq!(arjun, ["propose"]);
+        (&t.arjun, "Maya")
+    } else {
+        assert_eq!((maya, arjun), (vec!["propose".into()], vec![]));
+        (&t.maya, "Arjun")
+    };
+    doom(
+        first,
+        &["say", "people", "--to", to, "--text", "One wants it gone"],
+    );
+    assert_eq!(kinds(&t.arjun), ["people"]);
+    assert_eq!(kinds(&t.maya), ["people"]);
+}
+
+#[test]
+fn only_source_files_are_shared_and_leaving_takes_them_back() {
+    let t = team();
+    write(&t.maya, ".env", "KEY=1\n");
+    write(&t.maya, "notes.txt", "private\n");
+    write(&t.maya, "device.py", DEVICE);
+    let before = (
+        git(&t.maya, &["status", "--short"]),
+        git(&t.maya, &["branch", "-a"]),
+        std::fs::read(t.maya.join(".git/index")).unwrap(),
+    );
+    sync(&t.maya);
+    let after = (
+        git(&t.maya, &["status", "--short"]),
+        git(&t.maya, &["branch", "-a"]),
+        std::fs::read(t.maya.join(".git/index")).unwrap(),
+    );
+    assert_eq!(before, after);
+    let refs = || {
+        git(
+            &t.remote,
+            &["for-each-ref", "--format=%(refname)", "refs/doom/work"],
+        )
+    };
+    let files: Vec<String> = refs()
+        .lines()
+        .map(|name| git(&t.remote, &["ls-tree", "-r", "--name-only", name]))
+        .collect();
+    assert!(
+        files.iter().any(|f| f == "auth.py\ndevice.py\n"),
+        "{files:?}"
+    );
+    assert!(
+        !files
+            .iter()
+            .any(|f| f.contains(".env") || f.contains("notes"))
+    );
+    doom(&t.maya, &["leave"]);
+    assert_eq!(refs().lines().count(), 1);
+    assert!(kinds(&t.arjun).is_empty());
+}
+
+#[test]
+fn offline_it_still_answers_and_says_so() {
+    let t = team();
+    sync(&t.maya);
+    std::fs::rename(&t.remote, t.remote.with_extension("gone")).unwrap();
+    write(&t.maya, "device.py", DEVICE);
+    assert_eq!(sync(&t.maya)["fresh"], false);
+}
+
+#[test]
+fn an_agent_can_ask_a_teammates_agent_and_hear_back_once() {
+    let t = team();
+    sync(&t.maya);
+    doom(
+        &t.maya,
+        &["say", "ask", "--to", "Arjun", "--text", "Is sign_out used?"],
+    );
+    assert_eq!(kinds(&t.arjun), ["asked"]);
+    doom(&t.arjun, &["say", "answer", "--to", "Maya", "--text", "No"]);
+    assert!(kinds(&t.arjun).is_empty());
+    let heard = sync(&t.maya);
+    assert_eq!(heard["todo"][0]["kind"], "answered", "{heard}");
+    doom(&t.maya, &["seen", heard["todo"][0]["id"].as_str().unwrap()]);
+    assert!(kinds(&t.maya).is_empty());
+    let talk = "You ask: Is sign_out used?\nArjun answers: No\n";
+    assert_eq!(doom(&t.maya, &["talk", "Arjun"]), talk);
+}
+
+#[test]
+fn a_finished_talk_does_not_hide_a_later_clash() {
+    let t = team();
+    write(
+        &t.maya,
+        "auth.py",
+        &AUTH.replace("return user", "return user.id"),
+    );
+    write(
+        &t.arjun,
+        "auth.py",
+        &AUTH.replace("return user", "return user.name"),
+    );
+    let asked = || {
+        sync(&t.maya);
+        let ids = |dir| -> Vec<String> {
+            let todo = sync(dir)["todo"].as_array().unwrap().clone();
+            let wanted = todo.iter().filter(|t| t["kind"] == "propose");
+            wanted.map(|t| t["id"].as_str().unwrap().into()).collect()
+        };
+        [ids(&t.arjun), ids(&t.maya)].concat()
+    };
+    let first = asked();
+    assert_eq!(first.len(), 1);
+    doom(
+        &t.maya,
+        &["say", "done", "--to", "Arjun", "--text", "I think so"],
+    );
+    let second = asked();
+    assert_eq!(second.len(), 1, "still clashing, so someone must act");
+    assert_ne!(first, second, "it must count as new, or nobody is woken");
+}
+
+#[test]
+fn a_question_for_the_people_arrives_even_when_nothing_clashes() {
+    let t = team();
+    sync(&t.maya);
+    doom(
+        &t.maya,
+        &[
+            "say",
+            "people",
+            "--to",
+            "Arjun",
+            "--text",
+            "Is lowercase ok?",
+        ],
+    );
+    let now = sync(&t.arjun);
+    assert_eq!(now["todo"][0]["kind"], "people", "{now}");
+    doom(&t.arjun, &["seen", now["todo"][0]["id"].as_str().unwrap()]);
+    assert!(kinds(&t.arjun).is_empty());
+}

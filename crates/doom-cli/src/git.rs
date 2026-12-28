@@ -1,4 +1,5 @@
-//! Reads a repository through the `git` program, and never changes it.
+//! Reads a repository through the `git` program. It never changes your files,
+//! branches or index; only `share` and `fetch_team` touch doominator's own refs.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -15,6 +16,14 @@ pub enum Error {
     Unknown(String),
     #[error("the two sides share no history, so they cannot be compared")]
     NoCommonHistory,
+    #[error("this repository has no remote to share through")]
+    NoRemote,
+    #[error("this is a partial copy of the history; run `git fetch --unshallow` first")]
+    Shallow,
+    #[error("not connected yet; run `doom join`")]
+    NotJoined,
+    #[error("{0}")]
+    Refused(String),
     #[error("git failed: {0}")]
     Git(String),
     #[error("could not run git: {0}")]
@@ -157,6 +166,185 @@ impl Repo {
             .collect())
     }
 
+    /// HEAD plus your changed source files, committed or not. Other changed files,
+    /// such as settings and secrets, are left out.
+    pub fn shared_tree(&self) -> Result<String, Error> {
+        let index = self.scratch.path().join("shared");
+        let run = |args: &[&str]| -> Result<Vec<u8>, Error> {
+            let out = self
+                .git()
+                .env("GIT_INDEX_FILE", &index)
+                .args(args)
+                .output()?;
+            if !out.status.success() {
+                return Err(Error::Git(text(&out.stderr)));
+            }
+            Ok(out.stdout)
+        };
+        run(&["read-tree", "HEAD"])?;
+        let changed = self
+            .git()
+            .args(["diff", "--name-only", "--no-renames", "-z", "HEAD"])
+            .output()?;
+        let new = self
+            .git()
+            .args(["ls-files", "--others", "--exclude-standard", "-z"])
+            .output()?;
+        let files: Vec<String> = [changed.stdout, new.stdout]
+            .iter()
+            .flat_map(|names| list(names))
+            .filter(|path| doom_map::reads(path))
+            .collect();
+        for some in files.chunks(200) {
+            let mut args = vec!["update-index", "--add", "--remove", "--"];
+            args.extend(some.iter().map(String::as_str));
+            run(&args)?;
+        }
+        Ok(text(&run(&["write-tree"])?).trim().to_owned())
+    }
+
+    /// A commit holding one file.
+    pub fn file_commit(&self, name: &str, content: &[u8]) -> Result<String, Error> {
+        let blob = self.feed(&["hash-object", "-w", "--stdin"], content)?;
+        let entry = format!("100644 blob {}\t{name}\n", blob.trim());
+        let tree = self.feed(&["mktree"], entry.as_bytes())?;
+        self.commit_tree(tree.trim(), None)
+    }
+
+    pub fn commit_tree(&self, tree: &str, parent: Option<&str>) -> Result<String, Error> {
+        let mut args = vec!["commit-tree", tree, "-m", "doominator"];
+        args.extend(parent.iter().flat_map(|p| ["-p", p]));
+        Ok(self.run(&args)?.trim().to_owned())
+    }
+
+    fn feed(&self, args: &[&str], input: &[u8]) -> Result<String, Error> {
+        let mut child = self
+            .git()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .expect("stdin is piped")
+            .write_all(input)?;
+        checked(child.wait_with_output()?)
+    }
+
+    /// A folder for doominator's own files, private to this working copy.
+    pub fn private_dir(&self) -> Result<PathBuf, Error> {
+        let dir = self.run(&["rev-parse", "--absolute-git-dir"])?;
+        Ok(PathBuf::from(dir.trim_end_matches('\n')).join("doom"))
+    }
+
+    /// The same for every copy of this project, wherever it was cloned from.
+    pub fn first_commits(&self) -> Result<String, Error> {
+        if self.run(&["rev-parse", "--is-shallow-repository"])?.trim() == "true" {
+            return Err(Error::Shallow);
+        }
+        let found = self.run(&["rev-list", "--max-parents=0", "HEAD"])?;
+        let mut roots: Vec<&str> = found.lines().collect();
+        roots.sort_unstable();
+        Ok(roots.join(" "))
+    }
+
+    pub fn user_name(&self) -> String {
+        let name = self.run(&["config", "user.name"]).unwrap_or_default();
+        name.trim().to_owned()
+    }
+
+    fn remote(&self) -> Result<String, Error> {
+        let names = self.run(&["remote"])?;
+        let mut names = names.lines();
+        let first = names.next().ok_or(Error::NoRemote)?;
+        let origin = first == "origin" || names.any(|name| name == "origin");
+        Ok(if origin { "origin" } else { first }.to_owned())
+    }
+
+    /// Put commits (or nothing, to remove) at doominator's refs on the remote.
+    pub fn share(&self, refs: &[(String, Option<String>)]) -> Result<(), Error> {
+        let remote = self.remote()?;
+        // Skips the person's own push hooks, which may run a whole test suite.
+        let mut push = self.git();
+        push.args(["push", "--quiet", "--no-verify", "--force", &remote]);
+        for (name, commit) in refs {
+            push.arg(format!("{}:{name}", commit.as_deref().unwrap_or("")));
+        }
+        checked(silent(&mut push).output()?).map(|_| ())
+    }
+
+    pub fn fetch_team(&self) -> Result<(), Error> {
+        let remote = self.remote()?;
+        // Objects must outlive this run, so this one uses the real repository.
+        let mut fetch = Command::new("git");
+        fetch
+            .current_dir(&self.root)
+            .args(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"])
+            .args(["--no-recurse-submodules", "--no-auto-maintenance", &remote])
+            .args([
+                "+refs/doom/log/*:refs/doom-team/log/*",
+                "+refs/doom/work/*:refs/doom-team/work/*",
+            ])
+            .arg("--prune");
+        checked(silent(&mut fetch).output()?).map(|_| ())
+    }
+
+    /// Each teammate device's latest: `(kind, device, commit, seconds)`.
+    pub fn team_refs(&self) -> Result<Vec<(String, String, String, i64)>, Error> {
+        let format = "--format=%(refname) %(objectname) %(committerdate:unix)";
+        let found = self.run(&["for-each-ref", format, "refs/doom-team"])?;
+        let parse = |line: &str| {
+            let mut words = line.split(' ');
+            let mut name = words
+                .next()?
+                .trim_start_matches("refs/doom-team/")
+                .split('/');
+            let (kind, device) = (name.next()?.to_owned(), name.next()?.to_owned());
+            Some((
+                kind,
+                device,
+                words.next()?.to_owned(),
+                words.next()?.parse().ok()?,
+            ))
+        };
+        Ok(found.lines().filter_map(parse).collect())
+    }
+
+    pub fn file_at(&self, commit: &str, name: &str) -> Result<Vec<u8>, Error> {
+        let spec = format!("{commit}:{name}");
+        let out = self.git().args(["cat-file", "blob", &spec]).output()?;
+        if !out.status.success() {
+            return Err(Error::Git(text(&out.stderr)));
+        }
+        Ok(out.stdout)
+    }
+
+    /// Both sides' work merged into a new folder, or the files Git cannot merge.
+    pub fn merged_copy(&self, one: &str, two: &str) -> Result<Result<TempDir, Vec<String>>, Error> {
+        let files = self.conflicts(one, two)?;
+        if !files.is_empty() {
+            return Ok(Err(files));
+        }
+        let tree = self.run(&["merge-tree", "--write-tree", one, two])?;
+        let copy = tempfile::Builder::new().prefix("doom-try-").tempdir()?;
+        let index = self.scratch.path().join("merged");
+        let prefix = format!("--prefix={}/", copy.path().display());
+        for args in [
+            vec!["read-tree", tree.trim()],
+            vec!["checkout-index", "--all", &prefix],
+        ] {
+            checked(
+                self.git()
+                    .env("GIT_INDEX_FILE", &index)
+                    .args(args)
+                    .output()?,
+            )?;
+        }
+        Ok(Ok(copy))
+    }
+
     fn read(&self, ids: Vec<String>) -> Result<BTreeMap<String, String>, Error> {
         let mut child = self
             .git()
@@ -212,6 +400,15 @@ impl Repo {
     fn run(&self, args: &[&str]) -> Result<String, Error> {
         checked(self.git().args(args).output()?)
     }
+}
+
+/// Never asks for a password: with nobody watching, it would hang.
+fn silent(git: &mut Command) -> &mut Command {
+    git.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "false")
+        .env("SSH_ASKPASS", "false")
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .stdin(Stdio::null())
 }
 
 fn checked(out: Output) -> Result<String, Error> {

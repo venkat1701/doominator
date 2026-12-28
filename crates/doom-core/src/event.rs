@@ -42,6 +42,37 @@ pub enum Payload {
     Claim { area: Area },
     /// The author gives up one of their provisional claims.
     Release { claim: EventId },
+    /// A device joined; `who` is the name of the person using it.
+    Hello { who: String },
+    /// One agent's message to another about code they both touch.
+    Say {
+        to: DeviceId,
+        act: Act,
+        /// The pieces of code it is about, as `path#name`.
+        about: BTreeSet<String>,
+        text: String,
+    },
+}
+
+/// What a message does. Replies name the message they answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Act {
+    /// "I have finished my side." Needs no answer.
+    Tell,
+    /// One side writes the shared code for both; `mine` when the author does.
+    Propose {
+        mine: bool,
+    },
+    Accept(EventId),
+    Counter {
+        of: EventId,
+        mine: bool,
+    },
+    /// A question that needs no clash, and its one answer.
+    Ask,
+    Answer(EventId),
+    /// Agents should not settle this: the people decide.
+    People(Option<EventId>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

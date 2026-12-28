@@ -8,3 +8,4 @@ pub mod claim;
 pub mod event;
 pub mod log;
 pub mod state;
+pub mod talk;
