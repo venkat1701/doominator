@@ -1,0 +1,6 @@
+{
+  "name": "doom",
+  "version": "0.1.0",
+  "description": "Warns you and Claude when your work clashes with a teammate's branch",
+  "types": "./types/index.d.ts"
+}

@@ -3,3 +3,5 @@
 .env*
 *.pem
 *.key
+plugin/bin/
+plugin/.claude-plugin/types/
