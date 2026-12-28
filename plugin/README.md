@@ -13,7 +13,9 @@ starts and every three minutes, then checks again after each edit and reply.
 - Claude gets one short note about each new set of clashes, right after the
   edit that caused it, and is told to ask you how to handle it. That note does
   use a few tokens.
-- `/doom` checks now, and `/doom their-branch` checks one branch.
+- `/doom` checks now and opens a side panel: who clashes, the evidence for
+  whoever you pick, and a map of the files you share. `/doom their-branch`
+  checks one branch.
 
 Fetching uses your normal Git sign-in and never asks for a password. If it
 can't fetch, it uses what was fetched before.
