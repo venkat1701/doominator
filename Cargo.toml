@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+blake3 = "1.8"
+ed25519-dalek = "3"
+postcard = { version = "1", features = ["use-std"] }
+proptest = "1.12"
+serde = { version = "1", features = ["derive"] }
+stateright = "0.31"
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.test]
+opt-level = 2
