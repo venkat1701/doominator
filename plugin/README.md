@@ -27,3 +27,28 @@ can't fetch, it uses what was fetched before.
     claude --plugin-dir /path/to/doominator/plugin
 
 Tests: `claude plugin test plugin`
+
+## Let the agents coordinate
+
+Each person runs `/doom join` once in their copy of the project. After that:
+
+- Every 30 seconds, and when Claude finishes a turn, doominator shares your changed source files and gets everyone else's, through the Git remote you already use. Nothing needs to be committed or pushed.
+- When two people's work clashes, their agents settle it: one adapts, or they agree which of them writes one version for both.
+- When it needs a person, Claude explains it and asks you.
+
+| Command | What it does |
+|---|---|
+| `/doom` | Opens the panel |
+| `/doom ask Arjun is sign_out still used?` | Asks Arjun's agent |
+| `/doom talk` | Shows what the agents said to each other |
+| `/doom leave` | Stops, and removes your shared work from the remote |
+
+What teammates can see: your changed source files, your name and your agent's messages. Anyone who can read the remote can see them too. Your prompts and other changed files, such as `.env`, are not shared. A secret typed into a source file would be.
+
+`doom try` runs tests on your work merged with a teammate's, so it runs their code on your computer. Claude Code asks you first unless you have allowed it.
+
+Doominator starts at most 12 turns by itself in one session.
+
+## From your phone
+
+Run `/remote-control` in the session, then open the Claude app and choose Code. Your computer has to stay on, awake and online with Claude Code running.

@@ -8,3 +8,8 @@ mod language;
 mod symbols;
 
 pub use clash::{Change, Clash, Effect, Kind, Level, changes, clashes};
+
+/// Whether this is source code in a language it understands.
+pub fn reads(path: &str) -> bool {
+    language::Language::of(path).is_some()
+}

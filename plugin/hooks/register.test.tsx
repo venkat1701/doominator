@@ -30,10 +30,12 @@ const machine = (
   refs: string[],
   clashing: string[],
   asked: readonly string[] = [],
+  team?: { now: unknown },
 ) => {
   const ran: string[][] = []
   on('ui.open', () => ({ value: { isPlaced: asked === PANEL_OPENS } }))
   on('command.register', () => ({ value: { command: 'doom' } }))
+  on('tool.register', () => ({ value: { tool: 'mcp__doom__say' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ deny: 'no timers in this test' }))
   on('tool.call', () => ({ result: {} }))
@@ -53,6 +55,10 @@ const machine = (
         isStderrTruncated: false,
       },
     })
+    if (e.argv[1] === 'sync')
+      return team ? answer(0, JSON.stringify(team.now)) : answer(2, '')
+    if (e.argv[1] === 'say') return answer(0, "Sent to Arjun's agent.\n")
+    if (e.argv[1] === 'join') return answer(0, 'Connected as Maya.\n')
     if (e.argv[1] === 'remote') return answer(0, 'origin\n')
     if (e.argv[1] === 'fetch') return answer(0, '')
     if (e.argv[1] === 'branch') return answer(0, 'mine\n')
@@ -99,7 +105,7 @@ test('says what to do when there is no branch to check', async ($, on) => {
 
 test('the row shows a clash, and stays away without one', async ($, on) => {
   machine(on, [`${NOW}\torigin/arjun\t\tArjun Rao`], ['origin/arjun'])
-  for (const surface of ['terminal', 'desktop'] as const) {
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     await doom($)
     const ui = await $.ui.mount({ ...BAND, surface } as any)
     const row = await ui.find({ type: 'Text', text: /1 clash with/ })
@@ -191,7 +197,7 @@ const TWO = [
 test('the panel lists people, clashes first, with the evidence', async ($, on) => {
   machine(on, TWO, ['origin/arjun'])
   await doom($)
-  for (const surface of ['terminal', 'desktop'] as const) {
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANEL, surface } as any)
     const buttons = await ui.findAll({ type: 'Button' } as any)
     const keys = buttons.map((one: any) => String(one.key))
@@ -238,4 +244,102 @@ test('two branches by one person can be told apart', async ($, on) => {
   const one = await ui.find({ type: 'Button', key: 'pick:origin/a' } as any)
   expect(JSON.stringify(one)).toContain('Arjun, origin/a')
   await ui.unmount()
+})
+
+const TEAM = (kind: string, state: string) => ({
+  me: 'Maya',
+  fresh: true,
+  people: [
+    { who: 'Arjun', device: 'ab', at: NOW, clashes: ['auth.py: renamed'], state, plan: null, said: ['Arjun proposes: I write it'] },
+  ],
+  todo: [{ id: `${kind}:1`, kind, who: 'Arjun', text: 'Arjun renamed sign_in' }],
+})
+// Work the session start sets off goes on after it returns.
+const settled = async (isDone: () => boolean) => {
+  for (let i = 0; i < 100 && !isDone(); i++) {
+    await new Promise(done => setTimeout(done, 5))
+  }
+}
+const joined = async ($: any) => doom($, 'join')
+
+test('an idle agent is started once for each thing to settle', async ($, on) => {
+  const asked: string[] = []
+  machine(on, [], [], asked, { now: TEAM('adapt', 'clash') })
+  await start($)
+  await start($)
+  await settled(() => asked.length > 0)
+  expect(asked.length).toBe(1)
+  expect(asked[0]).toContain('Arjun renamed sign_in')
+  expect(asked[0]).toContain('mcp__doom__say')
+})
+
+test('a decision for people is explained, not settled', async ($, on) => {
+  const asked: string[] = []
+  machine(on, [], [], asked, { now: TEAM('people', 'people') })
+  await start($)
+  await settled(() => asked.length > 0)
+  expect(asked[0]).toContain("don't settle it")
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as any)
+  expect(await ui.find({ type: 'Text', text: /1 clash with/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('the row says when agents are working it out', async ($, on) => {
+  machine(on, [], [], [], { now: TEAM('adapt', 'clash') })
+  await joined($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'mobile' } as any)
+  expect(await ui.find({ type: 'Text', text: /working it out with Arjun/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a connected teammate is not reported twice', async ($, on) => {
+  const ran = machine(on, [`${NOW}\torigin/arjun\t\tArjun`], ['origin/arjun'], [], {
+    now: TEAM('adapt', 'clash'),
+  })
+  await joined($)
+  expect(ran.some(argv => argv[1] === 'clash')).toBe(false)
+})
+
+test('Claude can answer a teammate agent, and only with the known acts', async ($, on) => {
+  const ran = machine(on, [], [], [], { now: TEAM('answer', 'waiting') })
+  const sent: any = await $.tool.call({
+    tool: 'mcp__doom__say',
+    act: 'accept',
+    to: 'Arjun',
+    text: '--local',
+  } as any)
+  expect(sent.result).toContain('Sent to Arjun')
+  const argv = ran.find(one => one[1] === 'say')
+  expect(argv?.slice(1)).toEqual(['say', '--to=Arjun', '--text=--local', '--', 'accept'])
+})
+
+test('a person can ask a teammate agent from the prompt', async ($, on) => {
+  const ran = machine(on, [], [], PANEL_OPENS, { now: TEAM('answer', 'waiting') })
+  await joined($)
+  expect((await doom($, 'ask Zed hi')).text).toContain('Say who to ask: Arjun')
+  await doom($, 'ask arjun is sign_out used?')
+  const argv = ran.find(one => one[1] === 'say')
+  expect(argv?.slice(2)).toEqual(['--to=Arjun', '--text=is sign_out used?', '--', 'ask'])
+  const ui = await $.ui.mount({ ...PANEL, surface: 'terminal' } as any)
+  expect(await ui.find({ type: 'Text', text: /Arjun proposes/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('nothing is started for someone who has not joined', async ($, on) => {
+  const asked: string[] = []
+  machine(on, [], [], asked)
+  await doom($)
+  expect(asked).toEqual([])
+})
+
+test('messages to teammates need no approval, but only once joined', async ($, on) => {
+  on('tool.check', () => ({ decision: 'ask' }))
+  const team = { now: TEAM('adapt', 'clash') }
+  const say = { tool: 'mcp__doom__say', act: 'done', to: 'Arjun', text: 'x' }
+  machine(on, [], [], [], team)
+  expect((await $.tool.check(say as any)).decision).toBe('ask')
+  await joined($)
+  expect((await $.tool.check(say as any)).decision).toBe('allow')
+  const other = { tool: 'Bash', command: 'doom try Arjun -- make' }
+  expect((await $.tool.check(other as any)).decision).toBe('ask')
 })

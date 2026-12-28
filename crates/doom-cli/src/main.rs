@@ -1,6 +1,7 @@
 //! The `doom` command.
 
 mod git;
+mod team;
 
 use clap::{Parser, Subcommand};
 use doom_map::{Change, Clash, Effect, Level, changes, clashes};
@@ -29,19 +30,90 @@ enum Task {
         #[arg(long)]
         mine: Option<String>,
     },
+    /// Connect this repository to your team, through the remote you share.
+    ///
+    /// Your changed source files, committed or not, become visible to anyone
+    /// who can read that remote, along with your name and your agent's messages
+    /// to other agents. Your prompts and other changed files are never shared.
+    Join {
+        /// The name teammates see. Your Git name if left out.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Stop sharing, and take your shared work off the remote.
+    Leave,
+    /// Share your latest work, get everyone else's, and say what needs doing.
+    Sync {
+        /// Use what was last fetched, without the network.
+        #[arg(long)]
+        local: bool,
+        /// Print it for programs.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send a teammate's agent a message about code you both touch.
+    Say {
+        #[arg(value_enum)]
+        act: team::Word,
+        /// Whose agent: a name from `doom sync`.
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        text: String,
+        /// With `propose` or `counter`: your agent writes the shared code.
+        #[arg(long)]
+        i_write: bool,
+    },
+    /// Read what your agent and a teammate's have said to each other.
+    Talk {
+        /// A name from `doom sync`. Everyone if left out.
+        with: Option<String>,
+    },
+    /// Mark an answer as heard. Used by the plugin.
+    #[command(hide = true)]
+    Seen { id: String },
+    /// Run a command, such as your tests, on your work merged with a teammate's.
+    Try {
+        /// Whose work: a name from `doom sync`.
+        with: String,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
 }
 
 fn main() -> ExitCode {
-    let Task::Clash { theirs, mine } = Cli::parse().command;
-    match compare(&theirs, mine.as_deref()) {
-        Ok(report) => {
-            print!("{}", report.text);
-            ExitCode::from(u8::from(report.clash))
-        }
+    match run(Cli::parse().command) {
+        Ok(code) => code,
         Err(error) => {
             eprintln!("doom: {error}");
             ExitCode::from(2)
         }
+    }
+}
+
+fn run(task: Task) -> Result<ExitCode, Error> {
+    let done = |text: String| {
+        print!("{text}");
+        Ok(ExitCode::SUCCESS)
+    };
+    match task {
+        Task::Clash { theirs, mine } => {
+            let report = compare(&theirs, mine.as_deref())?;
+            print!("{}", report.text);
+            Ok(ExitCode::from(u8::from(report.clash)))
+        }
+        Task::Join { name } => done(team::join(name)?),
+        Task::Leave => done(team::leave()?),
+        Task::Sync { local, json } => done(team::sync(local, json)?),
+        Task::Say {
+            act,
+            to,
+            text,
+            i_write,
+        } => done(team::say(act, &to, &text, i_write)?),
+        Task::Talk { with } => done(team::talk(with.as_deref())?),
+        Task::Seen { id } => done(team::seen(&id)?),
+        Task::Try { with, command } => team::attempt(&with, &command),
     }
 }
 
@@ -57,7 +129,13 @@ fn compare(theirs: &str, mine: Option<&str>) -> Result<Report, Error> {
         Some(name) => repo.commit(name)?,
         None => repo.working_tree()?,
     };
-    let start = repo.common_start(&my_commit, &their_commit)?;
+    let (found, conflicts) = find(&repo, &my_commit, &their_commit)?;
+    Ok(describe(theirs, &found, &conflicts))
+}
+
+/// Clashes between two commits, and the files Git cannot merge.
+fn find(repo: &Repo, mine: &str, theirs: &str) -> Result<(Vec<Clash>, Vec<String>), Error> {
+    let start = repo.common_start(mine, theirs)?;
     let read = |side: &str| -> Result<Vec<Change>, Error> {
         let edits = repo.edits(&start, side)?;
         Ok(edits
@@ -65,9 +143,8 @@ fn compare(theirs: &str, mine: Option<&str>) -> Result<Report, Error> {
             .flat_map(|e| changes(&e.path, e.before.as_deref(), e.after.as_deref()))
             .collect())
     };
-    let found = clashes(&read(&my_commit)?, &read(&their_commit)?);
-    let conflicts = repo.conflicts(&my_commit, &their_commit)?;
-    Ok(describe(theirs, &found, &conflicts))
+    let found = clashes(&read(mine)?, &read(theirs)?);
+    Ok((found, repo.conflicts(mine, theirs)?))
 }
 
 fn describe(theirs: &str, found: &[Clash], conflicts: &[String]) -> Report {

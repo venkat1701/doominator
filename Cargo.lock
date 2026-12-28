@@ -400,8 +400,14 @@ dependencies = [
 name = "doom-cli"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "clap",
+ "doom-core",
  "doom-map",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]
