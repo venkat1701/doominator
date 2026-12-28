@@ -10,12 +10,22 @@ const CLASH =
   'Clashes with origin/arjun:\n  auth.ts: you both change `signIn`\nWorth knowing:\n  a.ts: minor\n'
 
 // Stands in for the machine: git's list of branches, and the doom program.
-const machine = (on: any, refs: string[], clashing: string[]) => {
+const machine = (
+  on: any,
+  refs: string[],
+  clashing: string[],
+  asked: string[] = [],
+) => {
   const ran: string[][] = []
   on('command.register', () => ({ value: { command: 'doom' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('clock.every', () => ({ deny: 'no timers in this test' }))
+  on('tool.call', () => ({ result: {} }))
   on('clock.now', () => ({ value: NOW * 1000 }))
-  on('prompt.submit', (_: any, e: any) => ({ text: e.text, context: e.context }))
+  on('prompt.submit', (_: any, e: any) => {
+    asked.push(e.text)
+    return { text: e.text, context: e.context }
+  })
   on('process.run', (_: any, e: any) => {
     ran.push([...e.argv])
     const answer = (exitCode: number, stdout: string) => ({
@@ -27,6 +37,8 @@ const machine = (on: any, refs: string[], clashing: string[]) => {
         isStderrTruncated: false,
       },
     })
+    if (e.argv[1] === 'remote') return answer(0, 'origin\n')
+    if (e.argv[1] === 'fetch') return answer(0, '')
     if (e.argv[1] === 'branch') return answer(0, 'mine\n')
     if (e.argv[1] === 'for-each-ref') return answer(0, refs.join('\n'))
     const branch = e.argv[3]
@@ -66,7 +78,7 @@ test('one named branch is checked alone', async ($, on) => {
 
 test('says what to do when there is no branch to check', async ($, on) => {
   machine(on, [], [])
-  expect((await doom($)).text).toContain('git fetch')
+  expect((await doom($)).text).toContain('/doom their-branch')
 })
 
 test('the row shows a clash, and stays away without one', async ($, on) => {
@@ -118,4 +130,39 @@ test('a fault in doominator never blocks a prompt', async ($, on) => {
   })
   const sent: any = await $.prompt.submit({ text: 'go on' } as any)
   expect(sent.text).toBe('go on')
+})
+
+test('fetches and checks without being asked', async ($, on) => {
+  const ran = machine(on, [`${NOW} origin/arjun`], ['origin/arjun'])
+  await start($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as any)
+  expect(ran.some(argv => argv[1] === 'fetch')).toBe(true)
+  expect(ran.some(argv => argv[1] === 'clash')).toBe(true)
+  await ui.unmount()
+})
+
+test('Claude hears about a clash right after the edit, once', async ($, on) => {
+  machine(on, [`${NOW} origin/arjun`], ['origin/arjun'])
+  const edit = { tool: 'Edit', file_path: '/a', old_string: 'a', new_string: 'b' }
+  const first: any = await $.tool.call(edit as any)
+  const second: any = await $.tool.call(edit as any)
+  expect(first.context[0]).toContain('you both change `signIn`')
+  expect(second.context ?? []).toEqual([])
+})
+
+test('an edit without a clash adds nothing', async ($, on) => {
+  machine(on, [`${NOW} origin/priya`], [])
+  const ran: any = await $.tool.call({ tool: 'Write', file_path: '/a', content: '' } as any)
+  expect(ran.context ?? []).toEqual([])
+})
+
+test('the row offers to have Claude look into it', async ($, on) => {
+  const asked: string[] = []
+  machine(on, [`${NOW} origin/arjun`], ['origin/arjun'], asked)
+  await doom($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as any)
+  await ui.press({ key: 'ask' } as any)
+  expect(asked[0]).toContain('origin/arjun')
+  expect(asked[0]).toContain("Don't change anything yet")
+  await ui.unmount()
 })
