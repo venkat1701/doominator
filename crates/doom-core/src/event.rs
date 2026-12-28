@@ -1,5 +1,5 @@
 //! Signed, immutable facts. An [`Event`] value always has a valid signature:
-//! the only ways to get one are to sign it or to verify it.
+//! it was signed here, verified on arrival, or verified before it was saved.
 
 use crate::area::Area;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -95,8 +95,21 @@ impl Event {
         })
     }
 
-    /// Decode and verify bytes from disk or the network.
+    /// Decode and verify bytes from another device.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Invalid> {
+        let event = Self::from_saved_bytes(bytes)?;
+        VerifyingKey::from_bytes(&event.body.author.0)
+            .and_then(|key| {
+                key.verify_strict(&event.id.0, &Signature::from_bytes(&event.signature))
+            })
+            .map_err(|_| Invalid::BadSignature)?;
+        Ok(event)
+    }
+
+    /// Decode bytes this device verified before saving them. Skips only the
+    /// signature check, which would dominate the time it takes to restart.
+    /// Never use it for bytes from anywhere else.
+    pub fn from_saved_bytes(bytes: &[u8]) -> Result<Self, Invalid> {
         if bytes.len() > MAX_SIZE {
             return Err(Invalid::TooLarge);
         }
@@ -108,12 +121,8 @@ impl Event {
         if encode(&body) != encoded {
             return Err(Invalid::Malformed);
         }
-        let id = id_of(encoded);
-        VerifyingKey::from_bytes(&body.author.0)
-            .and_then(|key| key.verify_strict(&id.0, &Signature::from_bytes(signature)))
-            .map_err(|_| Invalid::BadSignature)?;
         Ok(Self {
-            id,
+            id: id_of(encoded),
             body,
             signature: *signature,
         })

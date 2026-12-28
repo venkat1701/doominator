@@ -11,8 +11,10 @@
 //! the same as an unfinished write; `dropped_bytes` makes it visible.
 
 mod disk;
+mod replica;
 
 pub use disk::{Disk, FileDisk};
+pub use replica::{Replica, ReplicaError};
 use std::io;
 
 const MAGIC: &[u8; 8] = b"DOOMLOG1";
@@ -174,16 +176,16 @@ fn split_records(mut payload: &[u8]) -> Option<Vec<Vec<u8>>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
     use std::cell::RefCell;
     use std::rc::Rc;
 
     #[derive(Clone, Debug, Default)]
-    struct MemDisk {
+    pub(crate) struct MemDisk {
         bytes: Rc<RefCell<Vec<u8>>>,
-        fail_sync: Rc<RefCell<bool>>,
+        pub(crate) fail_sync: Rc<RefCell<bool>>,
     }
 
     impl Disk for MemDisk {

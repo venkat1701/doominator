@@ -305,10 +305,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "doom-sim"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "doom-core",
+ "doom-store",
+ "ed25519-dalek",
+]
+
+[[package]]
 name = "doom-store"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
+ "doom-core",
+ "ed25519-dalek",
  "proptest",
  "tempfile",
  "thiserror",
