@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 crc32fast.workspace = true
+doom-core.workspace = true
+ed25519-dalek.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
