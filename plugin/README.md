@@ -5,13 +5,18 @@ compares named pieces of code, so it also catches changes that Git merges
 without complaint but that would break, such as a call to a function a
 teammate just removed. The comparison uses no AI and no tokens.
 
-- A row above the prompt appears only when something clashes.
-- `/doom` checks every recent unmerged branch from teammates.
-- `/doom their-branch` checks one branch.
-- Claude gets one short note about each new set of clashes, and is told to ask
-  you before it changes that code. That note does use a few tokens.
+You don't need to run anything. It fetches teammates' branches when a session
+starts and every three minutes, then checks again after each edit and reply.
 
-It sees branches as of your last `git fetch`; it does not fetch by itself.
+- A row above the prompt appears only when something clashes. "Ask Claude"
+  gets it explained, with suggestions.
+- Claude gets one short note about each new set of clashes, right after the
+  edit that caused it, and is told to ask you how to handle it. That note does
+  use a few tokens.
+- `/doom` checks now, and `/doom their-branch` checks one branch.
+
+Fetching uses your normal Git sign-in and never asks for a password. If it
+can't fetch, it uses what was fetched before.
 
 ## Try it
 
