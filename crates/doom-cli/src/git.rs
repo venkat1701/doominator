@@ -385,6 +385,26 @@ impl Repo {
         Ok(self.run(&args)?.trim().to_owned())
     }
 
+    /// Which of these paths are in a tree.
+    pub fn among(&self, tree: &str, paths: &[String]) -> Result<Vec<String>, Error> {
+        if paths.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut args = vec![
+            "ls-tree",
+            "-r",
+            "-z",
+            "--full-tree",
+            "--name-only",
+            tree,
+            "--",
+        ];
+        args.extend(paths.iter().map(String::as_str));
+        let found = self.run(&args)?;
+        let found = found.split('\0').filter(|path| !path.is_empty());
+        Ok(found.map(str::to_owned).collect())
+    }
+
     /// Shared work, with a note for teammates.
     pub fn work_commit(&self, tree: &str, head: &str, note: &str) -> Result<String, Error> {
         let args = [

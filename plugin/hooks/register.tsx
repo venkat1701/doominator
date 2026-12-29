@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Clash, Person, Team } from '../types'
-import { connectPage, countTurn, findPage, syncTeam, tellPage } from './agents'
+import { connectPage, countTurn, findPage, forget, learn, syncTeam, tellPage } from './agents'
 
 const people = atom({ plugin: 'doom', key: 'people' } as const, [], {
   shape: 'people-1',
@@ -385,7 +385,7 @@ export const register: Register = (on, options) => {
     await $.tool.register({
       name: REMEMBER,
       description:
-        'Propose a lasting decision for the whole team to follow, such as a convention, an API shape or a choice between options. Use it only after the person here has made or confirmed that decision. It counts once teammates agree. Never include secrets or personal details.',
+        'Propose a lasting decision for the whole team to follow, such as a convention, an API shape or a choice between options. Use it only after the person here has made or confirmed that decision. It counts once a teammate agrees. Never include secrets or personal details.',
       isDeferred: true,
       inputSchema: {
         type: 'object',
@@ -449,6 +449,7 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     if (e.agentId === undefined) {
       await update($, recalled, () => [])
+      forget()
     }
     return done
   }).catch((_, e, next) => next(e))
@@ -456,6 +457,10 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
     void tellPage($)
+    // A subagent's reading never reaches this conversation.
+    if (e.agentId === undefined && 'file_path' in e && ran.deny === undefined && !ran.isError) {
+      learn(e.file_path)
+    }
     if (e.tool === 'Read' && ran.deny === undefined && !ran.isError) {
       const early = [
         await hint($, e.file_path).catch(() => undefined),

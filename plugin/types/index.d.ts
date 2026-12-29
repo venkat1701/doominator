@@ -27,6 +27,8 @@ export type Link = {
   state: 'clash' | 'waiting' | 'agreed' | 'written' | 'people' | 'settled'
   turn: string | null
   about: string[]
+  /** How many files around the clash each one's agent has read. */
+  opened: [number, number]
   said: { from: string; act: string; text: string }[]
 }
 

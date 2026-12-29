@@ -499,3 +499,28 @@ test('a person agrees from the prompt', async ($, on) => {
   expect(said.text).toBe('Agreed.')
   expect(ran.some(argv => argv.slice(1).join(' ') === 'agree -- bb22')).toBe(true)
 })
+
+test('teammates learn which files this conversation holds, until it is shortened', async ($, on) => {
+  const ran = machine(on, [], [], [], REMEMBERED)
+  on('session.id', () => ({ value: 's1' }))
+  on('session.compact', (_: any, e: any) => ({ messages: e.messages }))
+  await joined($)
+  const read = (file_path: string, more = {}) =>
+    $.tool.call({ tool: 'Read', file_path, ...more } as any)
+  const told = async () => {
+    ran.length = 0
+    await $.tool.call({ tool: 'Edit', file_path: '/code/shop/a.ts', old_string: 'a', new_string: 'b' } as any)
+    return ran.find(argv => argv[1] === 'sync')?.filter(word => word.startsWith('--')) ?? []
+  }
+  await read('/code/shop/pay.ts')
+  await read('/code/shop/sub.ts', { agentId: 'helper' })
+  const first = await told()
+  expect(first).toContain('--by=s1')
+  expect(first).toContain('--read=/code/shop/pay.ts')
+  expect(first).not.toContain('--read=/code/shop/sub.ts')
+  await $.session.compact({
+    trigger: 'manual',
+    messages: [{ role: 'user', text: 'so far', toolUses: [] }],
+  } as any)
+  expect(await told()).not.toContain('--read=/code/shop/pay.ts')
+})

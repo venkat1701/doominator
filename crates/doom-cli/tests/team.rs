@@ -552,3 +552,62 @@ fn one_persons_word_alone_never_reaches_someone_elses_agent() {
     doom(&priya, &["join", "--name", "Priya"]);
     assert_eq!(sync(&priya)["memory"][0]["state"], "yours");
 }
+
+#[test]
+fn the_agent_that_has_read_more_of_the_code_leads() {
+    // Both ways round, so it cannot be the luck of the device ids.
+    for maya_knows in [true, false] {
+        let t = team();
+        for dir in [&t.maya, &t.arjun] {
+            write(dir, "notes.py", "secret_plan = 1\n");
+            git(dir, &["config", "core.excludesFile", "/dev/null"]);
+            write(dir, ".git/info/exclude", "notes.py\n");
+        }
+        write(
+            &t.maya,
+            "auth.py",
+            &AUTH.replace("return user", "return user.id"),
+        );
+        write(
+            &t.arjun,
+            "auth.py",
+            &AUTH.replace("return user", "return user.name"),
+        );
+        let (knows, other) = if maya_knows {
+            (&t.maya, &t.arjun)
+        } else {
+            (&t.arjun, &t.maya)
+        };
+        doom(other, &["sync", "--by", "s1"]);
+        let path = knows.join("auth.py").display().to_string();
+        let ignored = knows.join("notes.py").display().to_string();
+        doom(
+            knows,
+            &["sync", "--by", "s1", "--read", &path, "--read", &ignored],
+        );
+        assert_eq!(kinds(other), [""; 0]);
+        let now = sync(knows);
+        assert_eq!(now["todo"][0]["kind"], "propose");
+        let text = now["todo"][0]["text"].as_str().unwrap();
+        assert!(text.contains("you lead"), "{text}");
+        let mut opened = now["links"][0]["opened"].as_array().unwrap().clone();
+        opened.sort_by_key(|n| n.as_u64());
+        assert_eq!(opened, [0, 1]);
+        // Only names of files the team already has are shared, and none at all
+        // by someone who hides their work.
+        let shared = || {
+            let all = git(
+                &t.remote,
+                &["for-each-ref", "--format=%(contents)", "refs/doom/work"],
+            );
+            (
+                all.contains("\"read\":[\"auth.py\"]"),
+                all.contains("notes.py"),
+            )
+        };
+        assert_eq!(shared(), (true, false));
+        doom(knows, &["doing", "--hide"]);
+        sync(knows);
+        assert_eq!(shared(), (false, false));
+    }
+}

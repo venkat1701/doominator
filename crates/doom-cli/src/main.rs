@@ -14,6 +14,7 @@ use compare::{Comparison, Snapshot};
 use doom_map::{Clash, Effect, Level};
 use git::{Error, Repo};
 use std::fmt::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// Keeps a team's work, and their coding agents, in sync.
@@ -42,7 +43,8 @@ enum Task {
     /// Your changed source files, committed or not, become visible to anyone
     /// who can read that remote, along with your name and your agent's messages
     /// to other agents. So is the first line of each task you give Claude, which
-    /// `doom doing` can change or hide. Other changed files are never shared.
+    /// `doom doing` can change or hide, and the names of code files your agent
+    /// has read, which hiding also hides. Other changed files are never shared.
     Join {
         /// The name teammates see. Your Git name if left out.
         #[arg(long)]
@@ -96,6 +98,12 @@ enum Task {
         /// Print it for programs.
         #[arg(long)]
         json: bool,
+        /// The Claude session this comes from.
+        #[arg(long, hide = true)]
+        by: Option<String>,
+        /// A file that session has open in its conversation.
+        #[arg(long, hide = true, requires = "by")]
+        read: Vec<PathBuf>,
     },
     /// Send a teammate's agent a message about code you both touch.
     Say {
@@ -172,7 +180,12 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             typed,
         } => done(team::doing(text.as_deref(), hide, show, typed)?),
         Task::Leave => done(team::leave()?),
-        Task::Sync { local, json } => done(team::sync(local, json)?),
+        Task::Sync {
+            local,
+            json,
+            by,
+            read,
+        } => done(team::sync(local, json, by.map(|by| (by, read)))?),
         Task::Say {
             act,
             to,

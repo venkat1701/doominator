@@ -32,7 +32,8 @@ pub enum Payload {
     /// The author agrees to a memory version.
     Approve { version: EventId },
     /// A proposed memory. `replaces` names the versions it builds on; none
-    /// means a new item. It takes effect once everyone in `needs` agrees.
+    /// means a new item. It takes effect once someone in `needs` other
+    /// than the author agrees, or at once when there is nobody else.
     Memory {
         replaces: BTreeSet<EventId>,
         needs: BTreeSet<DeviceId>,
@@ -52,7 +53,8 @@ pub enum Payload {
         about: BTreeSet<String>,
         text: String,
     },
-    /// The author does not agree to a proposed memory, so it never takes effect.
+    /// The author does not agree to a proposed memory. Someone else who was
+    /// asked still can, unless it is the proposer taking it back.
     Decline { version: EventId },
 }
 
