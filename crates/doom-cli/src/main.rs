@@ -1,12 +1,16 @@
 //! The `doom` command.
 
+mod branches;
+mod cache;
+mod compare;
 mod doing;
 mod git;
 mod team;
 mod ui;
 
 use clap::{Parser, Subcommand};
-use doom_map::{Change, Clash, Effect, Level, changes, clashes};
+use compare::{Comparison, Snapshot};
+use doom_map::{Clash, Effect, Level};
 use git::{Error, Repo};
 use std::fmt::Write;
 use std::process::ExitCode;
@@ -38,6 +42,9 @@ enum Task {
     /// who can read that remote, along with your name and your agent's messages
     /// to other agents. So is the first line of each task you give Claude, which
     /// `doom doing` can change or hide. Other changed files are never shared.
+    /// Compare your work with every recent branch. Used by the plugin.
+    #[command(hide = true)]
+    Branches,
     Join {
         /// The name teammates see. Your Git name if left out.
         #[arg(long)]
@@ -128,6 +135,7 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             print!("{}", report.text);
             Ok(ExitCode::from(u8::from(report.clash)))
         }
+        Task::Branches => done(branches::check()?),
         Task::Join { name } => done(team::join(name)?),
         Task::Doing {
             text,
@@ -152,37 +160,35 @@ fn run(task: Task) -> Result<ExitCode, Error> {
 
 struct Report {
     clash: bool,
+    /// Only what clashes, one line each.
+    lines: Vec<String>,
     text: String,
 }
 
 fn compare(theirs: &str, mine: Option<&str>) -> Result<Report, Error> {
     let repo = Repo::open()?;
-    let their_commit = repo.commit(theirs)?;
-    let my_commit = match mine {
-        Some(name) => repo.commit(name)?,
-        None => repo.working_tree()?,
+    let named = |name: &str| -> Result<Snapshot, Error> {
+        let commit = repo.commit(name)?;
+        let tree = repo.tree_of(&commit)?;
+        Ok(Snapshot::new(commit.clone(), tree, Some(commit)))
     };
-    let (found, conflicts) = find(&repo, &my_commit, &their_commit)?;
+    let their_work = named(theirs)?;
+    let my_work = match mine {
+        Some(name) => named(name)?,
+        None => {
+            let work = repo.work()?;
+            let tree = repo.tree(&work, |_| true)?;
+            Snapshot::new(work.head, tree, None)
+        }
+    };
+    let (found, conflicts) = Comparison::new(&repo).find(&my_work, &their_work)?;
     Ok(describe(theirs, &found, &conflicts))
-}
-
-/// Clashes between two commits, and the files Git cannot merge.
-fn find(repo: &Repo, mine: &str, theirs: &str) -> Result<(Vec<Clash>, Vec<String>), Error> {
-    let start = repo.common_start(mine, theirs)?;
-    let read = |side: &str| -> Result<Vec<Change>, Error> {
-        let edits = repo.edits(&start, side)?;
-        Ok(edits
-            .iter()
-            .flat_map(|e| changes(&e.path, e.before.as_deref(), e.after.as_deref()))
-            .collect())
-    };
-    let found = clashes(&read(mine)?, &read(theirs)?);
-    Ok((found, repo.conflicts(mine, theirs)?))
 }
 
 fn describe(theirs: &str, found: &[Clash], conflicts: &[String]) -> Report {
     let clash = !conflicts.is_empty() || found.iter().any(|c| c.level == Level::Clash);
     let mut text = String::new();
+    let mut told = vec![];
     if !clash {
         let _ = writeln!(text, "No clash with {theirs}.");
     }
@@ -204,6 +210,7 @@ fn describe(theirs: &str, found: &[Clash], conflicts: &[String]) -> Report {
                     .filter(|file| !named(file))
                     .map(|f| format!("{f}: Git cannot merge your edits")),
             );
+            told.clone_from(&lines);
         }
         if !lines.is_empty() {
             let _ = writeln!(text, "{title}");
@@ -214,7 +221,14 @@ fn describe(theirs: &str, found: &[Clash], conflicts: &[String]) -> Report {
     }
     // Names come from someone else's branch, so they must not control the terminal.
     text.retain(|c| c == '\n' || !c.is_control());
-    Report { clash, text }
+    for line in &mut told {
+        line.retain(|c| !c.is_control());
+    }
+    Report {
+        clash,
+        lines: told,
+        text,
+    }
 }
 
 fn line(clash: &Clash) -> String {

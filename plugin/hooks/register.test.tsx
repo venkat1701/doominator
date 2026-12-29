@@ -6,9 +6,6 @@ const BAND = {
   component: 'AbovePrompt',
   props: { hasSurvey: false },
 } as const
-const CLASH =
-  'Clashes with origin/arjun:\n  auth.ts: you both change `signIn`\nWorth knowing:\n  a.ts: minor\n'
-
 const PANEL_OPENS: string[] = []
 const PANEL = {
   plugin: 'doom',
@@ -61,12 +58,21 @@ const machine = (
     if (e.argv[1] === 'join') return answer(0, 'Connected as Maya.\n')
     if (e.argv[1] === 'remote') return answer(0, 'origin\n')
     if (e.argv[1] === 'fetch') return answer(0, '')
-    if (e.argv[1] === 'branch') return answer(0, 'mine\n')
-    if (e.argv[1] === 'for-each-ref') return answer(0, refs.join('\n'))
+    if (e.argv[1] === 'branches')
+      return answer(
+        0,
+        JSON.stringify(
+          refs.map(line => {
+            const [at, branch = '', , who] = line.split('\t')
+            const isClash = clashing.includes(branch)
+            const lines = isClash ? ['auth.ts: you both change `signIn`'] : []
+            const text = isClash ? `Clashes with ${branch}:\n  ${lines[0]}` : ''
+            return { at: Number(at), branch, who, state: isClash ? 'clash' : 'clear', lines, text }
+          }),
+        ),
+      )
     const branch = e.argv[3]
-    return clashing.includes(branch)
-      ? answer(1, CLASH)
-      : answer(0, `No clash with ${branch}.\n`)
+    return answer(0, `No clash with ${branch}.\n`)
   })
   return ran
 }
@@ -74,21 +80,12 @@ const start = ($: any) =>
   $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 const doom = ($: any, args = '') => $.command.run({ command: 'doom', args })
 
-test('checks only teammates recent branches', async ($, on) => {
-  const ran = machine(
-    on,
-    [
-      `${NOW}\torigin/arjun\t\tArjun Rao`,
-      `${NOW}\torigin/mine\t\tMe`,
-      `${NOW}\torigin/HEAD\trefs/remotes/origin/main\tMe`,
-      `${NOW - 60 * 86400}\torigin/ancient\t\tOld`,
-    ],
-    ['origin/arjun'],
-  )
+test('all branches are checked by one program', async ($, on) => {
+  const ran = machine(on, TWO, ['origin/arjun'])
   const answer = await doom($)
   expect(answer.text).toContain('you both change `signIn`')
-  const checked = ran.filter(argv => argv[1] === 'clash').map(argv => argv[3])
-  expect(checked).toEqual(['origin/arjun'])
+  expect(answer.text).toContain('No clash with origin/priya.')
+  expect(ran.filter(argv => argv[0]?.endsWith('/doom') && argv[1] !== 'sync').length).toBe(1)
 })
 
 test('one named branch is checked alone', async ($, on) => {
@@ -159,7 +156,7 @@ test('fetches and checks without being asked', async ($, on) => {
   await start($)
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as any)
   expect(ran.some(argv => argv[1] === 'fetch')).toBe(true)
-  expect(ran.some(argv => argv[1] === 'clash')).toBe(true)
+  expect(ran.some(argv => argv[1] === 'branches')).toBe(true)
   await ui.unmount()
 })
 
@@ -296,11 +293,13 @@ test('the row says when agents are working it out', async ($, on) => {
 })
 
 test('a connected teammate is not reported twice', async ($, on) => {
-  const ran = machine(on, [`${NOW}\torigin/arjun\t\tArjun`], ['origin/arjun'], [], {
+  machine(on, [`${NOW}\torigin/arjun\t\tArjun`], ['origin/arjun'], [], {
     now: TEAM('adapt', 'clash'),
   })
   await joined($)
-  expect(ran.some(argv => argv[1] === 'clash')).toBe(false)
+  const answer = await doom($)
+  expect(answer.text).toContain('Arjun: ')
+  expect(answer.text).not.toContain('origin/arjun')
 })
 
 test('Claude can answer a teammate agent, and only with the known acts', async ($, on) => {

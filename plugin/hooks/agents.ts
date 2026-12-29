@@ -45,13 +45,22 @@ async function post($: EngineInterface, path: string, body: object) {
 }
 
 // Asks doom to share this person's work and fetch everyone else's.
+// A quick local check can overtake one that waits for the network, so an older
+// answer never replaces a newer one.
+let asked = 0
+let answered = 0
+
 export async function syncTeam($: EngineInterface, isLocal: boolean) {
+  const turn = ++asked
   const ran = await $.process.run(
     [`${$.plugin.root}/bin/doom`, 'sync', '--json', ...(isLocal ? ['--local'] : [])],
     { timeoutMs: 40_000 },
   )
   const now = ran.exitCode === 0 ? (JSON.parse(ran.stdout) as Team) : null
-  await update($, team, () => now)
+  if (turn > answered) {
+    answered = turn
+    await update($, team, () => now)
+  }
   return now
 }
 

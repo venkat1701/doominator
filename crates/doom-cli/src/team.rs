@@ -4,16 +4,19 @@
 //! holds its signed messages and `work` its current source files. With one
 //! writer each, nothing here can conflict.
 
+use crate::cache::{Cache, Key};
+use crate::compare::{Comparison, Snapshot};
 use crate::doing::{Doing, first_line, looks_secret};
-use crate::git::{Error, Repo};
-use crate::{find, line};
+use crate::git::{Error, Ref, Repo, Work};
+use crate::line;
 use clap::ValueEnum;
 use doom_core::event::{Act, DeviceId, Event, EventId, MAX_SIZE, Payload, SpaceId};
 use doom_core::log::Log;
 use doom_core::talk::{State, Talk, messages, talks};
-use doom_map::{Clash, Effect, Level, changes};
+use doom_map::{Clash, Effect, Level};
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -25,6 +28,8 @@ const RECENT_SECONDS: i64 = 14 * 86_400;
 const MAX_TEXT: usize = 2_000;
 const MOST_FILES: usize = 40;
 const MOST_NAMES: usize = 6;
+/// The project's main line: the first of these that exists.
+const MAIN: [&str; 3] = ["origin/HEAD", "origin/main", "origin/master"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Word {
@@ -99,10 +104,20 @@ struct Todo {
 
 struct Space {
     repo: Repo,
+    cache: Cache,
     dir: PathBuf,
     key: SigningKey,
     log: Log,
     names: BTreeMap<DeviceId, String>,
+    work: OnceCell<Work>,
+    tree: OnceCell<String>,
+}
+
+/// Everyone's work beside mine, right now.
+struct View {
+    mine: Snapshot,
+    touching: Vec<Touch>,
+    peers: Vec<Peer>,
 }
 
 struct Peer {
@@ -119,7 +134,7 @@ struct Peer {
 
 pub fn join(name: Option<String>) -> Result<String, Error> {
     let repo = Repo::open()?;
-    let dir = repo.private_dir()?;
+    let dir = repo.private_dir();
     if dir.join("key").exists() {
         return Ok("Already connected.\n".into());
     }
@@ -137,9 +152,12 @@ pub fn join(name: Option<String>) -> Result<String, Error> {
     std::fs::create_dir_all(&dir)?;
     save(&dir.join("key"), &secret)?;
     let shared = Space::open(repo).and_then(|mut space| {
+        space.load(&[])?;
         space.record(Payload::Hello { who: who.clone() })?;
-        space.share(true)?;
-        Ok(space.peers(&space.my_work()?)?.len())
+        space.share()?;
+        let refs = space.refs()?;
+        space.load(&refs)?;
+        Ok(space.view(&refs)?.peers.len())
     });
     match shared {
         Ok(others) => Ok(format!(
@@ -196,22 +214,30 @@ pub fn leave() -> Result<String, Error> {
     space
         .repo
         .share(&[(format!("refs/doom/work/{me}"), None)])?;
+    space.cache.clear();
     std::fs::remove_dir_all(&space.dir)?;
     Ok("Disconnected. Your work is off the remote; messages already sent stay.\n".into())
 }
 
 pub fn sync(local: bool, json: bool) -> Result<String, Error> {
     let mut space = Space::open(Repo::open()?)?;
-    let fresh = !local
-        && space
-            .share(false)
-            .and_then(|()| space.repo.fetch_team())
-            .is_ok();
-    space.load_team()?;
-    let peers = space.peers(&space.my_work()?)?;
-    let report = space.report(&peers, fresh)?;
+    let fresh = !local && space.share().and_then(|()| space.repo.fetch_team()).is_ok();
+    let refs = space.refs()?;
+    let key = space.situation(&refs)?;
+    let print = |found: String| {
+        let mut found: serde_json::Value = serde_json::from_str(&found).ok()?;
+        found["fresh"] = fresh.into();
+        Some(format!("{found}\n"))
+    };
+    if json && let Some(known) = space.cache.get("team", &key).and_then(print) {
+        return Ok(known);
+    }
+    space.load(&refs)?;
+    let report = space.report(space.view(&refs)?, fresh);
     if json {
         let text = serde_json::to_string(&report).expect("plain data always encodes");
+        // Reporting can note what this agent was told, which counts too.
+        space.cache.put("team", &space.situation(&refs)?, &text);
         return Ok(text + "\n");
     }
     let mut text = String::new();
@@ -236,10 +262,8 @@ pub fn sync(local: bool, json: bool) -> Result<String, Error> {
 
 pub fn say(word: Word, to: &str, text: &str, i_write: bool) -> Result<String, Error> {
     let mut space = Space::open(Repo::open()?)?;
-    let _ = space.repo.fetch_team();
-    space.load_team()?;
+    let peers = space.look()?.peers;
     let me = space.me();
-    let peers = space.peers(&space.my_work()?)?;
     let peer = one_called(&peers, to)?;
     let all = talks(&space.log);
     let with: Vec<&Talk> = all.iter().filter(|t| t.between(me, peer.device)).collect();
@@ -289,16 +313,14 @@ pub fn say(word: Word, to: &str, text: &str, i_write: bool) -> Result<String, Er
         about,
         text: plain(text, MAX_TEXT),
     })?;
-    space.share(false)?;
+    space.share()?;
     Ok(format!("Sent to {}'s agent.\n", peer.who))
 }
 
 /// The whole conversation between this person's agent and others.
 pub fn talk(with: Option<&str>) -> Result<String, Error> {
     let mut space = Space::open(Repo::open()?)?;
-    let _ = space.repo.fetch_team();
-    space.load_team()?;
-    let peers = space.peers(&space.my_work()?)?;
+    let peers = space.look()?.peers;
     let chosen = match with {
         Some(name) => vec![one_called(&peers, name)?],
         None => peers.iter().collect(),
@@ -323,13 +345,10 @@ pub fn seen(id: &str) -> Result<String, Error> {
 
 pub fn attempt(with: &str, command: &[String]) -> Result<ExitCode, Error> {
     let mut space = Space::open(Repo::open()?)?;
-    let _ = space.repo.fetch_team();
-    space.load_team()?;
-    let mine = space.my_work()?;
-    let peers = space.peers(&mine)?;
+    let View { mine, peers, .. } = space.look()?;
     let peer = one_called(&peers, with)?;
     let theirs = work_ref(peer.device);
-    let copy = match space.repo.merged_copy(&mine, &theirs)? {
+    let copy = match space.repo.merged_copy(mine.commit(&space.repo)?, &theirs)? {
         Ok(copy) => copy,
         Err(files) => {
             println!("Git cannot merge: {}", plain(&files.join(", "), MAX_TEXT));
@@ -350,45 +369,104 @@ pub fn attempt(with: &str, command: &[String]) -> Result<ExitCode, Error> {
 
 impl Space {
     fn open(repo: Repo) -> Result<Self, Error> {
-        let dir = repo.private_dir()?;
+        let dir = repo.private_dir();
         let secret = std::fs::read(dir.join("key")).map_err(|_| Error::NotJoined)?;
         let secret = secret.try_into().map_err(|_| {
             Error::Refused("the saved key is damaged; run `doom join` again".into())
         })?;
-        let space = SpaceId(blake3::derive_key(
-            SPACE_CONTEXT,
-            repo.first_commits()?.as_bytes(),
-        ));
-        let mut this = Self {
+        // Finding a project's first commits reads its whole history, and the
+        // answer never changes.
+        let known = std::fs::read_to_string(dir.join("space")).ok();
+        let space = match known.as_deref().and_then(unhex) {
+            Some(space) => space,
+            None => {
+                let space = blake3::derive_key(SPACE_CONTEXT, repo.first_commits()?.as_bytes());
+                save(&dir.join("space"), hex(&space).as_bytes())?;
+                space
+            }
+        };
+        Ok(Self {
+            cache: Cache::new(&repo),
             repo,
             key: SigningKey::from_bytes(&secret),
-            log: Log::new(space),
+            log: Log::new(SpaceId(space)),
             names: BTreeMap::new(),
             dir,
-        };
-        let me = this.me();
-        let mine = std::fs::read(this.dir.join("log")).unwrap_or_default();
-        this.load_team()?;
-        this.take(&mine, me);
-        Ok(this)
+            work: OnceCell::new(),
+            tree: OnceCell::new(),
+        })
     }
 
     fn me(&self) -> DeviceId {
         DeviceId(self.key.verifying_key().to_bytes())
     }
 
-    fn load_team(&mut self) -> Result<(), Error> {
-        for (kind, device, commit, _) in self.repo.team_refs()? {
-            let Some(device) = unhex(&device).map(DeviceId) else {
-                continue;
-            };
-            if kind == "log" && device != self.me() {
+    /// Teammates' latest, and where the project's main line is.
+    fn refs(&self) -> Result<Vec<Ref>, Error> {
+        let main = MAIN.map(|name| format!("refs/remotes/{name}"));
+        let [a, b, c] = &main;
+        self.repo.refs(&[], &["refs/doom-team", a, b, c])
+    }
+
+    /// Read what everyone said, this person's agent included.
+    fn load(&mut self, refs: &[Ref]) -> Result<(), Error> {
+        let me = self.me();
+        let mine = std::fs::read(self.dir.join("log")).unwrap_or_default();
+        self.take(&mine, me);
+        for (device, team) in devices(refs, "log") {
+            if device != me {
                 // One teammate's damaged log must not stop everyone else's.
-                let bytes = self.repo.file_at(&commit, "events").unwrap_or_default();
-                self.take(&bytes, device);
+                let events = self.repo.object(&format!("{}:events", team.commit))?;
+                self.take(&events.unwrap_or_default(), device);
             }
         }
         Ok(())
+    }
+
+    /// Get the latest and compare it. Works from what is here when offline.
+    fn look(&mut self) -> Result<View, Error> {
+        let _ = self.repo.fetch_team();
+        let refs = self.refs()?;
+        self.load(&refs)?;
+        self.view(&refs)
+    }
+
+    /// Everything a report depends on.
+    fn situation(&self, refs: &[Ref]) -> Result<Key, Error> {
+        let mut key = Key::new();
+        key.add(&self.work()?.mark);
+        for one in refs {
+            key.add(&one.name);
+            key.add(&one.commit);
+            key.add([u8::from(is_recent(one))]);
+        }
+        for name in ["log", "doing", "seen", "adapting"] {
+            key.add(std::fs::read(self.dir.join(name)).unwrap_or_default());
+        }
+        Ok(key)
+    }
+
+    fn work(&self) -> Result<&Work, Error> {
+        if self.work.get().is_none() {
+            let _ = self.work.set(self.repo.work()?);
+        }
+        Ok(self.work.get().expect("just set"))
+    }
+
+    /// This person's shared files as a tree Git can read.
+    fn tree(&self) -> Result<&str, Error> {
+        if self.tree.get().is_none() {
+            let tree = self.repo.tree(self.work()?, doom_map::reads)?;
+            self.cache.put("tree", &self.tree_key()?, &tree);
+            let _ = self.tree.set(tree);
+        }
+        Ok(self.tree.get().expect("just set"))
+    }
+
+    fn tree_key(&self) -> Result<Key, Error> {
+        let mut key = Key::new();
+        key.add(&self.work()?.mark);
+        Ok(key)
     }
 
     /// Add the events `author` wrote. Anything else in their file is ignored.
@@ -432,91 +510,89 @@ impl Space {
         serde_json::from_slice(&saved).unwrap_or_default()
     }
 
-    fn note_of(&self, commit: &str) -> Note {
-        let note = self.repo.note(commit).unwrap_or_default();
-        let note: Note = serde_json::from_str(&note).unwrap_or_default();
-        let one_line = |text: String| plain(&text, 200).replace('\n', " ");
-        Note {
-            doing: note.doing.map(one_line).filter(|text| !text.is_empty()),
-        }
-    }
-
     /// What `side` changes that the main line does not have yet.
-    fn touched(&self, side: &str) -> Vec<Touch> {
-        let start = self.repo.left_main(side);
-        let edits = start.and_then(|start| self.repo.edits(&start, side).ok());
-        let files = edits.unwrap_or_default().into_iter().take(MOST_FILES);
+    fn touched(all: &Comparison, main: Option<&str>, side: &Snapshot) -> Vec<Touch> {
+        let Some(Ok(found)) = main.map(|main| all.since(main, side)) else {
+            return vec![];
+        };
+        let files = found.files.keys().take(MOST_FILES);
         files
-            .map(|edit| {
-                let found = changes(&edit.path, edit.before.as_deref(), edit.after.as_deref());
-                let names: BTreeSet<String> = found
-                    .iter()
+            .map(|path| {
+                let here = found.changes.iter().filter(|c| c.path == *path);
+                let names: BTreeSet<String> = here
                     .map(|c| plain(&c.name, 100))
                     .filter(|name| !name.is_empty())
                     .collect();
                 Touch {
-                    path: plain(&edit.path, 300),
+                    path: plain(path, 300),
                     names: names.into_iter().take(MOST_NAMES).collect(),
                 }
             })
             .collect()
     }
 
-    fn my_work(&self) -> Result<String, Error> {
-        let head = self.repo.commit("HEAD")?;
-        self.repo
-            .commit_tree(&self.repo.shared_tree()?, Some(&head))
-    }
-
     /// Send what changed since last time; nothing changed means no network.
-    fn share(&self, always: bool) -> Result<(), Error> {
+    fn share(&self) -> Result<(), Error> {
         let me = hex(&self.me().0);
-        let head = self.repo.commit("HEAD")?;
-        let tree = self.repo.shared_tree()?;
+        let work = self.work()?;
         let log = std::fs::read(self.dir.join("log")).unwrap_or_default();
         let note = Note {
             doing: self.doing().shared().map(str::to_owned),
         };
         let note = serde_json::to_string(&note).expect("plain data always encodes");
-        let now = format!(
-            "{head} {tree} {} {}",
-            blake3::hash(&log),
-            blake3::hash(note.as_bytes())
-        );
+        let tree = match self.cache.get("tree", &self.tree_key()?) {
+            Some(known) => known,
+            None => self.tree()?.to_owned(),
+        };
+        let now = [
+            format!("{} {tree} {}", work.head, blake3::hash(note.as_bytes())),
+            blake3::hash(&log).to_string(),
+        ];
         let sent = self.dir.join("sent");
-        if !always && std::fs::read_to_string(&sent).is_ok_and(|last| last == now) {
+        let last = std::fs::read_to_string(&sent).unwrap_or_default();
+        let mut last = last.lines();
+        let mut refs = vec![];
+        if last.next() != Some(&now[0]) {
+            let commit = self.repo.work_commit(self.tree()?, &work.head, &note)?;
+            refs.push((format!("refs/doom/work/{me}"), Some(commit)));
+        }
+        if last.next() != Some(&now[1]) {
+            let commit = self.repo.file_commit("events", &log)?;
+            refs.push((format!("refs/doom/log/{me}"), Some(commit)));
+        }
+        if refs.is_empty() {
             return Ok(());
         }
-        self.repo.share(&[
-            (
-                format!("refs/doom/work/{me}"),
-                Some(self.repo.work_commit(&tree, &head, &note)?),
-            ),
-            (
-                format!("refs/doom/log/{me}"),
-                Some(self.repo.file_commit("events", &log)?),
-            ),
-        ])?;
-        save(&sent, now.as_bytes())
+        self.repo.share(&refs)?;
+        save(&sent, now.join("\n").as_bytes())
     }
 
     /// Connected teammates with recent work, compared with mine.
-    fn peers(&self, mine: &str) -> Result<Vec<Peer>, Error> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let now = now.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    fn view(&self, refs: &[Ref]) -> Result<View, Error> {
+        let mine = Snapshot::new(self.work()?.head.clone(), self.tree()?.to_owned(), None);
+        let main = MAIN.iter().find_map(|name| {
+            let name = format!("refs/remotes/{name}");
+            refs.iter().find(|one| one.name == name)
+        });
+        let main = main.map(|one| one.commit.as_str());
+        let team: Vec<_> = devices(refs, "work")
+            .filter(|(device, team)| *device != self.me() && is_recent(team))
+            .filter_map(|(device, team)| {
+                let theirs = Snapshot::new(
+                    team.parent.clone(),
+                    team.tree.clone(),
+                    Some(team.commit.clone()),
+                );
+                Some((device, self.names.get(&device)?, team, theirs))
+            })
+            .collect();
+        let all = Comparison::new(&self.repo);
+        let others: Vec<&Snapshot> = team.iter().map(|(.., theirs)| theirs).collect();
+        all.prepare(&mine, &others, main);
         let mut peers = vec![];
-        for (kind, device, commit, at) in self.repo.team_refs()? {
-            let Some(device) = unhex(&device).map(DeviceId) else {
-                continue;
-            };
-            if kind != "work" || device == self.me() || now - at > RECENT_SECONDS {
-                continue;
-            }
-            let Some(who) = self.names.get(&device) else {
-                continue;
-            };
+        for (device, who, team, theirs) in &team {
             // One teammate on an unrelated history must not hide the others.
-            let Ok((mut found, conflicts)) = find(&self.repo, mine, &commit) else {
+            let Ok((mut found, conflicts)) = all.find(&mine, theirs) else {
                 continue;
             };
             found.retain(|c| c.level == Level::Clash);
@@ -533,14 +609,14 @@ impl Space {
                 }
             }
             peers.push(Peer {
-                device,
-                who: who.clone(),
-                at,
+                device: *device,
+                who: (*who).clone(),
+                at: team.at,
                 found,
                 about,
                 lines,
-                doing: self.note_of(&commit).doing,
-                touching: self.touched(&commit),
+                doing: task(&team.note),
+                touching: Self::touched(&all, main, theirs),
             });
         }
         // Two people can share a name, and every name must mean one of them.
@@ -550,7 +626,11 @@ impl Space {
                 peer.who = format!("{}-{}", peer.who, &hex(&peer.device.0)[..4]);
             }
         }
-        Ok(peers)
+        Ok(View {
+            touching: Self::touched(&all, main, &mine),
+            mine,
+            peers,
+        })
     }
 
     /// Questions from `device` that this one has not answered, oldest first.
@@ -647,11 +727,11 @@ impl Space {
         }
     }
 
-    fn report(&self, peers: &[Peer], fresh: bool) -> Result<Report, Error> {
+    fn report(&self, view: View, fresh: bool) -> Report {
         let all = talks(&self.log);
         let mut todo = vec![];
         let mut people = vec![];
-        for peer in peers {
+        for peer in &view.peers {
             let (state, plan) = self.judge(peer, &all, &mut todo);
             self.mail(peer, &mut todo);
             let said = self.said(peer);
@@ -667,15 +747,15 @@ impl Space {
                 said: said[said.len().saturating_sub(4)..].to_vec(),
             });
         }
-        Ok(Report {
+        Report {
             me: self.names.get(&self.me()).cloned().unwrap_or_default(),
-            root: self.repo.root()?,
+            root: self.repo.root().display().to_string(),
             doing: self.doing(),
-            touching: self.touched(&self.my_work()?),
+            touching: view.touching,
             fresh,
             people,
             todo,
-        })
+        }
     }
 
     /// Where things stand with one teammate, and whose move it is.
@@ -834,6 +914,30 @@ impl Space {
     }
 }
 
+/// The device refs of one kind.
+fn devices<'a>(refs: &'a [Ref], kind: &'a str) -> impl Iterator<Item = (DeviceId, &'a Ref)> {
+    refs.iter().filter_map(move |one| {
+        let device = one
+            .name
+            .strip_prefix("refs/doom-team/")?
+            .strip_prefix(kind)?;
+        Some((DeviceId(unhex(device.strip_prefix('/')?)?), one))
+    })
+}
+
+fn is_recent(one: &Ref) -> bool {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    now - one.at <= RECENT_SECONDS
+}
+
+/// The task in what someone sent along with their work.
+fn task(note: &str) -> Option<String> {
+    let note: Note = serde_json::from_str(note).unwrap_or_default();
+    let doing = plain(&note.doing?, 200).replace('\n', " ");
+    (!doing.is_empty()).then_some(doing)
+}
+
 const PEOPLE_RULE: &str = "If the two people want opposite things, or it affects security, payments or stored data, don't settle it: use act `people` and say why.";
 
 fn work_ref(device: DeviceId) -> String {
@@ -870,14 +974,10 @@ fn plain(text: &str, most: usize) -> String {
     clean.take(most).collect::<String>().trim().to_owned()
 }
 
-/// Replace a file completely or not at all, readable by this person alone.
+/// Replace a file completely, and make sure it survives a power cut.
 fn save(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let dir = path.parent().expect("always inside doominator's folder");
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    std::io::Write::write_all(&mut file, bytes)?;
-    file.as_file().sync_all()?;
-    file.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    crate::cache::save(path, bytes)?;
+    Ok(std::fs::File::open(path)?.sync_all()?)
 }
 
 fn hex(bytes: &[u8]) -> String {

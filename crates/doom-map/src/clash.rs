@@ -1,8 +1,8 @@
 //! Compares two people's changes to the same starting code.
 
 use crate::symbols::{Symbol, symbols};
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -23,9 +23,9 @@ pub struct Change {
     pub path: String,
     pub name: String,
     pub kind: Kind,
-    before: Symbol,
-    after: Symbol,
-    file: Rc<Names>,
+    before: Arc<Symbol>,
+    after: Arc<Symbol>,
+    file: Arc<Names>,
 }
 
 /// Every name in a file as its author left it.
@@ -74,7 +74,7 @@ pub fn changes(path: &str, before: Option<&str>, after: Option<&str>) -> Vec<Cha
     let (Some(mut before), Some(mut after)) = (read(before), read(after)) else {
         return vec![];
     };
-    let file = Rc::new(Names {
+    let file = Arc::new(Names {
         top: after.get("").map(|s| s.uses.clone()).unwrap_or_default(),
         all: after.values().flat_map(|s| s.uses.clone()).collect(),
     });
@@ -96,8 +96,8 @@ pub fn changes(path: &str, before: Option<&str>, after: Option<&str>) -> Vec<Cha
                 path: path.to_owned(),
                 name,
                 kind,
-                before: old.unwrap_or_default(),
-                after: new.unwrap_or_default(),
+                before: Arc::new(old.unwrap_or_default()),
+                after: Arc::new(new.unwrap_or_default()),
                 file: file.clone(),
             })
         })
@@ -152,6 +152,14 @@ fn same_place(one: &[Change], two: &[Change]) -> Vec<Clash> {
 
 /// `users` newly mention something that `changed` alters.
 fn relied_on(changed: &[Change], users: &[Change], by_first: bool) -> Vec<Clash> {
+    // Everything each name is newly used by, so that each change is looked up
+    // instead of held against everything.
+    let mut new_uses: HashMap<&str, Vec<&Change>> = HashMap::new();
+    for user in users {
+        for name in user.after.uses.difference(&user.before.uses) {
+            new_uses.entry(name).or_default().push(user);
+        }
+    }
     let mut found = vec![];
     for change in changed.iter().filter(|c| !c.name.is_empty()) {
         let (level, effect) = match &change.kind {
@@ -163,7 +171,8 @@ fn relied_on(changed: &[Change], users: &[Change], by_first: bool) -> Vec<Clash>
             Kind::Reshaped => (Level::Clash, Effect::UsesReshaped),
             Kind::Reworked => (Level::Notice, Effect::UsesChanged),
         };
-        let used_by: Vec<&Change> = users.iter().filter(|u| u.starts_using(change)).collect();
+        let users = new_uses.get(change.last_name()).into_iter().flatten();
+        let used_by: Vec<&&Change> = users.filter(|u| u.starts_using(change)).collect();
         // An import adds nothing when the code below it is already listed.
         let named = |path: &str| used_by.iter().any(|u| u.path == path && !u.name.is_empty());
         let used_by: Vec<String> = used_by
@@ -188,27 +197,28 @@ fn relied_on(changed: &[Change], users: &[Change], by_first: bool) -> Vec<Clash>
 /// Pair each removed piece with the same code added elsewhere.
 fn with_moves(changes: &[Change]) -> Vec<Change> {
     let mut changes = changes.to_vec();
-    let added: Vec<(String, Vec<String>)> = changes
+    let added: Vec<Change> = changes
         .iter()
         .filter(|c| c.kind == Kind::Added && !c.name.is_empty())
-        .map(|c| (c.place(), nameless(&c.after, c.last_name())))
+        .cloned()
         .collect();
     for change in &mut changes {
-        let code = nameless(&change.before, change.last_name());
-        if let Kind::Removed { to } = &mut change.kind {
-            *to = added
-                .iter()
-                .find(|(_, added)| *added == code)
-                .map(|(place, _)| place.clone());
+        if change.kind == (Kind::Removed { to: None }) {
+            let same = |new: &&Change| {
+                let old = nameless(&change.before, change.last_name());
+                old.eq(nameless(&new.after, new.last_name()))
+            };
+            let to = added.iter().find(same).map(Change::place);
+            change.kind = Kind::Removed { to };
         }
     }
     changes
 }
 
 /// The code without its own name, so a rename still matches.
-fn nameless(symbol: &Symbol, name: &str) -> Vec<String> {
-    let all = symbol.shape.iter().chain(&symbol.body);
-    all.filter(|token| *token != name).cloned().collect()
+fn nameless<'a>(symbol: &'a Symbol, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let all = symbol.shape.iter().chain(symbol.body.iter());
+    all.filter(move |token| *token != name)
 }
 
 impl Change {
@@ -225,14 +235,10 @@ impl Change {
         self.name.rsplit('.').next().unwrap_or_default()
     }
 
-    /// Whether this newly mentions `other`, as far as names can tell.
+    /// Whether the name of `other`, newly mentioned here, means that one.
     fn starts_using(&self, other: &Change) -> bool {
-        let name = other.last_name();
         let itself = (&self.path, &self.name) == (&other.path, &other.name);
-        !itself
-            && self.after.uses.contains(name)
-            && !self.before.uses.contains(name)
-            && self.can_mean(other)
+        !itself && self.can_mean(other)
     }
 
     /// Common names are everywhere, so the file must also show that it knows
