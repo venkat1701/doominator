@@ -5,10 +5,10 @@
 //! `git cat-file` stays open to read every object.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use tempfile::TempDir;
@@ -101,7 +101,7 @@ impl Repo {
     pub fn at(dir: &Path) -> Result<Self, Error> {
         let out = Command::new("git")
             .current_dir(dir)
-            .args(["rev-parse", "--path-format=absolute", "--git-path"])
+            .args(["rev-parse", "--git-path"])
             .args(["objects", "--absolute-git-dir", "--show-toplevel"])
             .output()?;
         let found = text(&out.stdout);
@@ -118,7 +118,8 @@ impl Repo {
             root: root.into(),
             git_dir: git_dir.into(),
             scratch: tempfile::tempdir()?,
-            objects: objects.into(),
+            // Git answers this one from where it was asked.
+            objects: std::path::absolute(dir.join(objects))?,
             reader: RefCell::new(None),
         };
         std::fs::create_dir(repo.scratch.path().join("objects"))?;
@@ -177,17 +178,7 @@ impl Repo {
         let mut seen = head.clone();
         for path in &files {
             let _ = match self.root.join(path).symlink_metadata() {
-                Ok(m) => write!(
-                    seen,
-                    "\0{path}\0{} {} {} {}.{} {}.{}",
-                    m.ino(),
-                    m.mode(),
-                    m.size(),
-                    m.mtime(),
-                    m.mtime_nsec(),
-                    m.ctime(),
-                    m.ctime_nsec()
-                ),
+                Ok(m) => write!(seen, "\0{path}\0{}", crate::system::stamp(&m)),
                 Err(_) => write!(seen, "\0{path}\0gone"),
             };
         }
@@ -253,6 +244,12 @@ impl Repo {
 
     /// The files git itself could not merge. Nothing is written to the repository.
     pub fn conflicts(&self, one: &str, two: &str) -> Result<Vec<String>, Error> {
+        Ok(self.merge(one, two)?.1)
+    }
+
+    /// Both sides as one tree, and the files git could not merge. The tree
+    /// means nothing when there are any.
+    fn merge(&self, one: &str, two: &str) -> Result<(String, Vec<String>), Error> {
         let args = [
             "merge-tree",
             "--write-tree",
@@ -262,10 +259,12 @@ impl Repo {
         ];
         let out = self.git().args(args).args([one, two]).output()?;
         match out.status.code() {
-            Some(0) => Ok(vec![]),
-            Some(1) => {
-                // The first entry is the merged tree.
-                let mut files = list(&out.stdout).split_off(1);
+            Some(0 | 1) => {
+                let mut files = list(&out.stdout);
+                if files.is_empty() {
+                    return Err(Error::Git(text(&out.stderr)));
+                }
+                let tree = files.remove(0);
                 // A file whose name became a folder is listed as `name~commit`.
                 // That commit is new each time, and would make an old clash
                 // look like a new one.
@@ -278,12 +277,72 @@ impl Repo {
                 }
                 files.sort_unstable();
                 files.dedup();
-                Ok(files)
+                Ok((tree, files))
             }
+            // It does not know `--write-tree`, which came with Git 2.38.
+            Some(129) => self.merge_before_2_38(one, two),
             _ => Err(Error::Git(text(&out.stderr))),
         }
     }
 
+    /// The same from older parts of git. It does not follow renamed files, so
+    /// it can report a conflict where a newer git finds none.
+    fn merge_before_2_38(&self, one: &str, two: &str) -> Result<(String, Vec<String>), Error> {
+        let start = self.starts(one, two)?.swap_remove(0);
+        let place = tempfile::tempdir_in(self.scratch.path())?;
+        let index = place.path().join("index");
+        let git = |args: &[&str]| {
+            let mut git = self.git();
+            git.env("GIT_INDEX_FILE", &index).args(args);
+            git
+        };
+        let args = ["read-tree", "-i", "-m", "--aggressive", &start, one, two];
+        checked(git(&args).output()?)?;
+        // Each side of a file left to merge: `mode id stage<tab>path`.
+        let left = git(&["ls-files", "--unmerged", "-z"]).output()?.stdout;
+        let mut open: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for entry in list(&left) {
+            if let Some((about, path)) = entry.split_once('\t')
+                && let [mode, id, _] = about.split(' ').collect::<Vec<_>>()[..]
+            {
+                let sides = open.entry(path.to_owned()).or_default();
+                sides.push((mode.to_owned(), id.to_owned()));
+            }
+        }
+        let mut files = vec![];
+        for (path, sides) in open {
+            let is_plain = sides.iter().all(|(mode, _)| mode.starts_with("100"));
+            let [(was, base), (mine, ours), (_, theirs)] = &sides[..] else {
+                files.push(path);
+                continue;
+            };
+            let mut merge = self.git();
+            merge.args(["merge-file", "-p", "-q"]);
+            // It takes them as ours, base, theirs.
+            for (name, id) in [("ours", ours), ("base", base), ("theirs", theirs)] {
+                let file = place.path().join(name);
+                std::fs::write(
+                    &file,
+                    self.git().args(["cat-file", "blob", id]).output()?.stdout,
+                )?;
+                merge.arg(file);
+            }
+            let merged = merge.output()?;
+            if !is_plain || !merged.status.success() {
+                files.push(path);
+                continue;
+            }
+            let id = self.ask(&["hash-object", "-w", "--stdin"], &merged.stdout)?;
+            let mode = if mine == was { &sides[2].0 } else { mine };
+            let entry = format!("{mode},{},{path}", id.trim());
+            checked(git(&["update-index", "--cacheinfo", &entry]).output()?)?;
+        }
+        if !files.is_empty() {
+            return Ok((String::new(), files));
+        }
+        let tree = checked(git(&["write-tree"]).output()?)?;
+        Ok((tree.trim().to_owned(), files))
+    }
     /// The files that differ in each pair of trees.
     pub fn edits(&self, pairs: &[(String, String)]) -> Result<Vec<Vec<Edit>>, Error> {
         if pairs.is_empty() {
@@ -520,11 +579,10 @@ impl Repo {
 
     /// Both sides' work merged into a new folder, or the files Git cannot merge.
     pub fn merged_copy(&self, one: &str, two: &str) -> Result<Result<TempDir, Vec<String>>, Error> {
-        let files = self.conflicts(one, two)?;
+        let (tree, files) = self.merge(one, two)?;
         if !files.is_empty() {
             return Ok(Err(files));
         }
-        let tree = self.run(&["merge-tree", "--write-tree", one, two])?;
         let copy = tempfile::Builder::new().prefix("doom-try-").tempdir()?;
         let index = self.scratch.path().join("merged");
         let prefix = format!("--prefix={}/", copy.path().display());
@@ -546,7 +604,7 @@ impl Repo {
         let mut git = Command::new("git");
         let mut others = OsString::from(&self.objects);
         if let Some(more) = std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES") {
-            others.push(":");
+            others.push(crate::system::LIST);
             others.push(more);
         }
         git.current_dir(&self.root)
@@ -608,4 +666,83 @@ fn text(bytes: &[u8]) -> String {
 fn list(bytes: &[u8]) -> Vec<String> {
     let entries = bytes.split(|&b| b == 0).filter(|entry| !entry.is_empty());
     entries.map(text).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_git_merges_the_same_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let who = [
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "core.autocrlf=false",
+            ];
+            let out = Command::new("git")
+                .current_dir(dir.path())
+                .args(who)
+                .args(args)
+                .output();
+            let out = out.unwrap();
+            assert!(out.status.success(), "{args:?} {}", text(&out.stderr));
+        };
+        let put = |name: &str, what: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, what).unwrap();
+        };
+        let long = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n");
+        git(&["init", "-q", "-b", "main"]);
+        for name in [
+            "both.txt",
+            "clash.txt",
+            "gone.txt",
+            "left.txt",
+            "d/same.txt",
+        ] {
+            put(name, &long("1", "9"));
+        }
+        git(&["add", "."]);
+        git(&["commit", "-qm", "start"]);
+        for (side, first, last) in [("one", "one", "9"), ("two", "1", "two")] {
+            git(&["switch", "-qc", side, "main"]);
+            put("both.txt", &long(first, last));
+            put("d/same.txt", &long("same", "9"));
+            put(&format!("new-{side}.txt"), side);
+            git(&["add", "."]);
+            git(&["commit", "-qm", side]);
+        }
+        let repo = Repo::at(dir.path()).unwrap();
+        let both = |repo: &Repo| {
+            let ids = ["one", "two"].map(|side| repo.commit(side).unwrap());
+            (
+                repo.merge(&ids[0], &ids[1]).unwrap(),
+                repo.merge_before_2_38(&ids[0], &ids[1]).unwrap(),
+            )
+        };
+        let (new, old) = both(&repo);
+        assert_eq!(new.1, [""; 0]);
+        assert_eq!(new, old);
+
+        put("clash.txt", &long("two", "9"));
+        git(&["rm", "-q", "gone.txt", "left.txt"]);
+        put("added.txt", "two");
+        git(&["add", "."]);
+        git(&["commit", "-qm", "two again"]);
+        git(&["switch", "-q", "one"]);
+        put("clash.txt", &long("one", "9"));
+        put("gone.txt", &long("changed", "9"));
+        put("added.txt", "one");
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one again"]);
+        let (new, old) = both(&repo);
+        assert_eq!(new.1, ["added.txt", "clash.txt", "gone.txt"]);
+        assert_eq!(new.1, old.1);
+    }
 }

@@ -1,0 +1,135 @@
+# Builds every download and installs each one on a clean system. A tag such as
+# v0.1.0 also publishes them; anything else only tries them.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "install.*"
+      - "packaging/**"
+      - "Cargo.lock"
+      - "crates/doom-cli/src/system.rs"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, targets: x86_64-unknown-linux-musl aarch64-unknown-linux-musl }
+          - { os: macos-latest, targets: x86_64-apple-darwin aarch64-apple-darwin }
+          - { os: windows-latest, targets: x86_64-pc-windows-msvc aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Windows computers do not all have Microsoft's C library.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -Ctarget-feature=+crt-static
+      CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: -Ctarget-feature=+crt-static
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: A tag must be the version it names
+        if: github.ref_type == 'tag'
+        run: |
+          for file in Cargo.toml plugin/.claude-plugin/plugin.json; do
+            grep -qE "\"?version\"?( =|:) \"${GITHUB_REF_NAME#v}\"" "$file"
+          done
+      - run: rustup toolchain install stable --profile minimal && rustup target add ${{ matrix.targets }}
+      # It links Linux programs that need nothing from the system they run on.
+      - if: runner.os == 'Linux'
+        run: pipx install cargo-zigbuild==0.25.1 && pipx inject cargo-zigbuild ziglang==0.17.1
+      - run: |
+          if [ "$RUNNER_OS" = Linux ]; then build=zigbuild; else build=build; fi
+          for target in ${{ matrix.targets }}; do
+            cargo $build --locked --release -p doom-cli --target "$target"
+            program=target/$target/release/doom
+            if [ "$RUNNER_OS" = Windows ]; then program=$program.exe; fi
+            packaging/pack.sh "$target" "$program" dist
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ runner.os }}
+          path: dist
+
+  linux:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - alpine:latest
+          - ubuntu:20.04
+          - ubuntu:22.04
+          - ubuntu:latest
+          - debian:stable
+          - fedora:latest
+          - rockylinux:8
+          - amazonlinux:2023
+          - opensuse/leap:15.6
+          - archlinux:latest
+          - ghcr.io/void-linux/void-glibc-full:latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist-Linux, path: dist }
+      - run: |
+          cp install.sh dist
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist >/dev/null 2>&1 &
+          docker run --rm --network host -v "$PWD/packaging:/packaging:ro" ${{ matrix.image }} \
+            sh /packaging/try-linux.sh http://127.0.0.1:8765
+
+  macos:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist-macOS, path: dist }
+      - run: |
+          DOOM_FROM="file://$PWD/dist" sh install.sh
+          zsh -lic 'doom --version'
+          # The same program for Intel, through Apple's translator.
+          mkdir intel && tar -xzf dist/doom-x86_64-apple-darwin.tar.gz -C intel
+          arch -x86_64 intel/plugin/bin/doom --version
+
+  windows:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows PowerShell comes with Windows; pwsh is the newer one.
+        shell: [powershell, pwsh]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist-Windows, path: dist }
+      - run: packaging/try-windows.ps1
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/* install.sh install.ps1
+        env:
+          GH_TOKEN: ${{ github.token }}

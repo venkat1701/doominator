@@ -20,7 +20,10 @@ starts and every three minutes, then checks again after each edit and reply.
 Fetching uses your normal Git sign-in and never asks for a password. If it
 can't fetch, it uses what was fetched before.
 
-## Try it
+## Install
+
+The [main README](../README.md#install) has the one-line installers. To run it
+from a copy of the code instead:
 
     cargo build --release
     mkdir -p plugin/bin && cp target/release/doom plugin/bin/doom

@@ -3,9 +3,7 @@
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use tempfile::TempDir;
 
@@ -25,21 +23,24 @@ impl Drop for Ui {
 
 fn ui() -> Ui {
     // Socket paths have a short limit, and macOS's own temp paths are long.
+    let short = if cfg!(unix) {
+        "/tmp".into()
+    } else {
+        std::env::temp_dir()
+    };
     let home = tempfile::Builder::new()
         .prefix("d")
-        .tempdir_in("/tmp")
+        .tempdir_in(short)
         .unwrap();
+    let old = std::env::var_os("PATH").unwrap();
+    let path = [home.path().join("bin")]
+        .into_iter()
+        .chain(std::env::split_paths(&old));
     let mut run = Command::new(env!("CARGO_BIN_EXE_doom"))
         .args(["ui", "--no-open"])
         .env("HOME", home.path())
-        .env(
-            "PATH",
-            format!(
-                "{}/bin:{}",
-                home.path().display(),
-                std::env::var("PATH").unwrap()
-            ),
-        )
+        .env("USERPROFILE", home.path())
+        .env("PATH", std::env::join_paths(path).unwrap())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -80,10 +81,6 @@ fn talk(mut to: impl Read + Write, head: &str, body: &str) -> (u16, String) {
 }
 
 impl Ui {
-    fn socket(&self) -> PathBuf {
-        self.home.path().join(".doominator/ui.sock")
-    }
-
     fn page(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
         let head = format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nX-Doom: {}",
@@ -97,15 +94,11 @@ impl Ui {
         (code, serde_json::from_str(&text).unwrap())
     }
 
+    /// The way in for a session where there are no socket files.
     fn session(&self, path: &str, body: &Value) -> Value {
-        let head = format!("POST {path} HTTP/1.1\r\nHost: doom");
-        let (code, text) = talk(
-            UnixStream::connect(self.socket()).unwrap(),
-            &head,
-            &body.to_string(),
-        );
-        assert_eq!(code, 200);
-        serde_json::from_str(&text).unwrap()
+        let (code, answer) = self.page("POST", path, body);
+        assert_eq!(code, 200, "{path}");
+        answer
     }
 
     fn agents(&self) -> Value {
@@ -183,10 +176,45 @@ fn only_the_person_can_reach_it() {
     assert_eq!(ask(&ui.host, &ui.secret), 200);
     assert_eq!(ask(&ui.host, ""), 403);
     assert_eq!(ask("evil.example", &ui.secret), 403);
-    let mode = |path: PathBuf| path.metadata().unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(ui.socket()), 0o600);
-    assert_eq!(mode(ui.home.path().join(".doominator")), 0o700);
-    assert_eq!(mode(ui.home.path().join(".doominator/ui.url")), 0o600);
+    // A session may not come in this way without the secret either.
+    let head = format!("POST /report HTTP/1.1\r\nHost: {}", ui.host);
+    let to = TcpStream::connect(&ui.host).unwrap();
+    assert_eq!(talk(to, &head, r#"{"id":"b"}"#).0, 403);
+}
+
+#[cfg(unix)]
+#[test]
+fn where_there_are_socket_files_only_this_person_can_open_it() {
+    use std::os::unix::{fs::PermissionsExt, net::UnixStream};
+    let ui = ui();
+    let at = |name: &str| ui.home.path().join(".doominator").join(name);
+    let mode = |name: &str| at(name).metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        (mode("ui.sock"), mode(""), mode("ui.url")),
+        (0o600, 0o700, 0o600)
+    );
+    let to = UnixStream::connect(at("ui.sock")).unwrap();
+    let head = "POST /report HTTP/1.1\r\nHost: doom";
+    assert_eq!(talk(to, head, r#"{"id":"a","project":"shop"}"#).0, 200);
+    assert_eq!(ui.agents()[0]["project"], "shop");
+}
+
+/// Stands in for Claude Code: notes where it was run and what it was asked.
+fn fake_claude(home: &Path) {
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fake = "#!/bin/sh\nprintf '%s|' \"$PWD\" \"$@\" >> \"$HOME/asked\"\necho 'backgrounded · 5eb7ccb1'\n";
+        std::fs::write(home.join("bin/claude"), fake).unwrap();
+        std::fs::set_permissions(home.join("bin/claude"), PermissionsExt::from_mode(0o700))
+            .unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let fake = "@echo off\r\n<nul set /p=%CD%^|>> \"%USERPROFILE%\\asked\"\r\n:next\r\nif \"%~1\"==\"\" goto done\r\n<nul set /p=\"%~1|\">> \"%USERPROFILE%\\asked\"\r\nshift\r\ngoto next\r\n:done\r\necho backgrounded 5eb7ccb1\r\n";
+        std::fs::write(home.join("bin/claude.cmd"), fake).unwrap();
+    }
 }
 
 #[test]
@@ -194,13 +222,10 @@ fn an_agent_starts_from_the_page_only_in_a_trusted_folder() {
     let ui = ui();
     let at = |name: &str| ui.home.path().join(name);
     let (trusted, other) = (at("shop"), at("other"));
-    for dir in [&trusted, &other, &at("bin")] {
+    for dir in [&trusted, &other] {
         std::fs::create_dir(dir).unwrap();
     }
-    // Stands in for Claude Code: notes what it was asked, and where.
-    let fake = "#!/bin/sh\nprintf '%s|' \"$PWD\" \"$@\" >> \"$HOME/asked\"\necho 'backgrounded · 5eb7ccb1'\n";
-    std::fs::write(at("bin/claude"), fake).unwrap();
-    std::fs::set_permissions(at("bin/claude"), PermissionsExt::from_mode(0o700)).unwrap();
+    fake_claude(ui.home.path());
     let known = json!({ "projects": {
         trusted.to_str().unwrap(): { "hasTrustDialogAccepted": true },
         other.to_str().unwrap(): { "hasTrustDialogAccepted": false },
@@ -268,5 +293,52 @@ fn private_notes_are_kept_from_the_page() {
         (code, said.to_string().contains("connect first")),
         (400, true),
         "{said}"
+    );
+}
+
+#[test]
+fn setup_adds_the_plugin_to_claude_code_and_takes_it_out() {
+    let home = tempfile::tempdir().unwrap();
+    let app = home.path().join("app");
+    let bin = app.join("plugin/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let doom = bin.join(if cfg!(windows) { "doom.exe" } else { "doom" });
+    std::fs::copy(env!("CARGO_BIN_EXE_doom"), &doom).unwrap();
+    let run = |args: &[&str]| {
+        let old = std::env::var_os("PATH").unwrap();
+        let path = [home.path().join("bin")]
+            .into_iter()
+            .chain(std::env::split_paths(&old));
+        let out = Command::new(&doom)
+            .args(args)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .output()
+            .unwrap();
+        let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        (out.status.success(), text)
+    };
+    fake_claude(home.path());
+    let (ok, said) = run(&["setup"]);
+    assert!(!ok && said.contains("installer"), "{said}");
+    for dir in ["plugin/.claude-plugin", ".claude-plugin"] {
+        std::fs::create_dir(app.join(dir)).unwrap();
+    }
+    std::fs::write(app.join(".claude-plugin/marketplace.json"), "{}").unwrap();
+    let (ok, said) = run(&["setup"]);
+    assert!(ok, "{said}");
+    let asked = || std::fs::read_to_string(home.path().join("asked")).unwrap();
+    assert!(asked().contains("plugin|marketplace|add|"), "{}", asked());
+    assert!(
+        asked().contains("plugin|install|doom@doominator|"),
+        "{}",
+        asked()
+    );
+    assert!(run(&["setup", "--remove"]).0);
+    assert!(
+        asked().contains("plugin|marketplace|remove|doominator|"),
+        "{}",
+        asked()
     );
 }

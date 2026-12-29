@@ -2,19 +2,18 @@
 //!
 //! Two doors, one shared state. The page comes in over TCP on this computer
 //! and must carry a secret; Claude Code sessions come in over a socket file
-//! only this person can open. Both wait on the same condition variable, so
+//! only this person can open. Windows has no such files here, so there they
+//! come in like the page, with the secret from a file. Both wait on the same condition variable, so
 //! news arrives at once and nothing polls quickly.
 
 use crate::git::Error;
-use crate::{launch, own};
+use crate::{launch, own, system};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -62,19 +61,17 @@ struct Hub {
 
 pub fn serve(no_open: bool) -> Result<ExitCode, Error> {
     let dir = own::folder()?;
-    let (socket, saved) = (dir.join("ui.sock"), dir.join("ui.url"));
-    if UnixStream::connect(&socket).is_ok() {
-        let url = std::fs::read_to_string(&saved)?;
+    let saved = dir.join("ui.url");
+    if let Some(url) = running(&dir) {
         println!("Already running: {url}");
         if !no_open {
-            open(&url);
+            system::open(&url);
         }
         return Ok(ExitCode::SUCCESS);
     }
-    // Left behind by a run that was killed.
-    let _ = std::fs::remove_file(&socket);
-    let sessions = Server::http_unix(&socket).map_err(refused)?;
-    std::fs::set_permissions(&socket, PermissionsExt::from_mode(0o600))?;
+    let hub = Arc::new(Hub::default());
+    #[cfg(unix)]
+    listen(&dir.join("ui.sock"), &hub)?;
     let page = Server::http(("127.0.0.1", PORT))
         .or_else(|_| Server::http(("127.0.0.1", 0)))
         .map_err(refused)?;
@@ -88,19 +85,11 @@ pub fn serve(no_open: bool) -> Result<ExitCode, Error> {
     // After `#`, so the secret never travels in a request line or a log.
     let url = format!("http://127.0.0.1:{port}/#{secret}");
     std::fs::write(&saved, &url)?;
-    std::fs::set_permissions(&saved, PermissionsExt::from_mode(0o600))?;
+    system::only_mine(&saved)?;
     println!("{url}\nOnly this computer can open it. Ctrl+C closes it; your agents carry on.");
     if !no_open {
-        open(&url);
+        system::open(&url);
     }
-    let hub = Arc::new(Hub::default());
-    let other = Arc::clone(&hub);
-    std::thread::spawn(move || {
-        for request in sessions.incoming_requests() {
-            let hub = Arc::clone(&other);
-            std::thread::spawn(move || answer(request, |r| hub.session(r)));
-        }
-    });
     let guard = Arc::new(Guard { port, secret });
     for request in page.incoming_requests() {
         let (hub, guard) = (Arc::clone(&hub), Arc::clone(&guard));
@@ -111,7 +100,11 @@ pub fn serve(no_open: bool) -> Result<ExitCode, Error> {
             } else {
                 answer(request, |r| {
                     if guard.is_local(r) && guard.knows(r) {
-                        Hub::page(&hub, r)
+                        if r.url().starts_with("/api/") {
+                            Hub::page(&hub, r)
+                        } else {
+                            hub.session(r)
+                        }
                     } else {
                         (
                             403,
@@ -123,6 +116,36 @@ pub fn serve(no_open: bool) -> Result<ExitCode, Error> {
         });
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The address of a page that is already open.
+fn running(dir: &std::path::Path) -> Option<String> {
+    let url = std::fs::read_to_string(dir.join("ui.url")).ok()?;
+    #[cfg(unix)]
+    std::os::unix::net::UnixStream::connect(dir.join("ui.sock")).ok()?;
+    #[cfg(windows)]
+    {
+        let host = url.strip_prefix("http://")?.split('/').next()?;
+        std::net::TcpStream::connect(host).ok()?;
+    }
+    Some(url)
+}
+
+/// Let sessions in through a socket file.
+#[cfg(unix)]
+fn listen(socket: &std::path::Path, hub: &Arc<Hub>) -> Result<(), Error> {
+    // Left behind by a run that was killed.
+    let _ = std::fs::remove_file(socket);
+    let sessions = Server::http_unix(socket).map_err(refused)?;
+    system::only_mine(socket)?;
+    let hub = Arc::clone(hub);
+    std::thread::spawn(move || {
+        for request in sessions.incoming_requests() {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || answer(request, |r| hub.session(r)));
+        }
+    });
+    Ok(())
 }
 
 struct Guard {
@@ -455,9 +478,15 @@ fn refused(error: impl std::fmt::Display) -> Error {
     Error::Refused(format!("could not start the page: {error}"))
 }
 
-/// The plugin this program came with.
-fn plugin() -> Option<PathBuf> {
+/// The plugin this program came with, also when it was started by a link.
+pub fn plugin() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
+    let real = if cfg!(unix) {
+        exe.canonicalize().ok()
+    } else {
+        None
+    };
+    let exe = real.unwrap_or(exe);
     let dir = exe.parent()?.parent()?;
     dir.join(".claude-plugin").is_dir().then(|| dir.to_owned())
 }
@@ -467,17 +496,4 @@ fn start() -> String {
     plugin().map_or("claude".into(), |dir| {
         format!("claude --plugin-dir '{}'", dir.display())
     })
-}
-
-fn open(url: &str) {
-    let program = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = Command::new(program)
-        .arg(url)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
 }

@@ -8,7 +8,6 @@ use crate::git::{Error, Repo};
 use crate::team::{self, Memo, Space, memo_text};
 use serde_json::json;
 use std::fmt::Write as _;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -40,11 +39,9 @@ fn place(id: &str) -> Place<'_> {
 
 /// This person's own folder, which nobody else can open.
 pub fn folder() -> Result<PathBuf, Error> {
-    let home = std::env::var_os("HOME").filter(|home| Path::new(home).is_absolute());
-    let home = home.ok_or_else(|| Error::Refused("HOME is not set".into()))?;
-    let dir = PathBuf::from(home).join(".doominator");
+    let dir = crate::system::home()?.join(".doominator");
     std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, PermissionsExt::from_mode(0o700))?;
+    crate::system::only_mine(&dir)?;
     Ok(dir)
 }
 
@@ -157,8 +154,11 @@ pub fn connect(address: &str, name: Option<String>) -> Result<String, Error> {
         return Err(Error::Refused("that is not a Git address".into()));
     }
     // A folder on this computer has to be found from anywhere.
-    let local = Path::new(address).canonicalize();
-    let address = local.map_or(address.to_owned(), |path| path.display().to_string());
+    let address = if Path::new(address).exists() {
+        std::path::absolute(address)?.display().to_string()
+    } else {
+        address.to_owned()
+    };
     let git = |args: &[&str]| -> Result<(), Error> {
         let out = Command::new("git").args(args).output()?;
         if out.status.success() {

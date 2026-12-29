@@ -1,0 +1,12 @@
+{
+  "name": "doominator",
+  "description": "Keeps a team's Claude Code agents from breaking each other's work",
+  "owner": { "name": "venkat1701" },
+  "plugins": [
+    {
+      "name": "doom",
+      "source": "./plugin",
+      "description": "Warns you and Claude when your work clashes with a teammate's"
+    }
+  ]
+}

@@ -14,6 +14,7 @@ fn doom(home: &Path, dir: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_doom"))
         .current_dir(dir)
         .env("HOME", home)
+        .env("USERPROFILE", home)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .args(args)
         .output()

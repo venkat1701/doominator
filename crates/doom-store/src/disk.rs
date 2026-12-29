@@ -24,7 +24,8 @@ impl FileDisk {
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
-            .append(true)
+            .write(true)
+            .truncate(false)
             .create(true)
             .open(path)?;
         file.try_lock().map_err(|e| match e {
@@ -36,7 +37,10 @@ impl FileDisk {
         })?;
         // A new file survives a power cut only once its folder is saved too.
         if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            File::open(folder)?.sync_all()?;
+            // Windows has no way to ask for that.
+            if cfg!(unix) {
+                File::open(folder)?.sync_all()?;
+            }
         }
         Ok(Self { file })
     }
@@ -51,6 +55,7 @@ impl Disk for FileDisk {
     }
 
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.file.seek(SeekFrom::End(0))?;
         self.file.write_all(bytes)
     }
 
