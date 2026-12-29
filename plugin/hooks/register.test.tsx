@@ -32,6 +32,7 @@ const machine = (
   asked: readonly string[] = [],
   team?: { now: unknown },
   fits: { skills: object[]; notes: string[] } = { skills: [], notes: [] },
+  isProject = true,
 ) => {
   const ran: string[][] = []
   on('ui.open', () => ({ value: { isPlaced: asked === PANEL_OPENS } }))
@@ -56,6 +57,10 @@ const machine = (
         isStderrTruncated: false,
       },
     })
+    if (!isProject) {
+      const { value } = answer(128, '')
+      return { value: { ...value, stderr: 'doom: this is not inside a git repository' } }
+    }
     if (e.argv[1] === 'sync')
       return team ? answer(0, JSON.stringify(team.now)) : answer(2, '')
     if (e.argv[1] === 'recall') return answer(0, JSON.stringify(fits))
@@ -104,7 +109,16 @@ test('one named branch is checked alone', async ($, on) => {
 
 test('says what to do when there is no branch to check', async ($, on) => {
   machine(on, [], [])
-  expect((await doom($)).text).toContain('/doom their-branch')
+  const { text } = await doom($)
+  expect(text).toContain('/doom their-branch')
+  expect(text).toContain('/doom invite')
+})
+
+test('outside a Git project it says that one is needed', async ($, on) => {
+  machine(on, [], [], [], undefined, undefined, false)
+  expect((await doom($)).text).toContain('Git project')
+  // Claude Code already puts the name in front.
+  expect((await doom($, 'invite')).text).toBe('this is not inside a git repository')
 })
 
 test('the row shows a clash, and stays away without one', async ($, on) => {
