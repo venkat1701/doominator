@@ -45,6 +45,8 @@ struct Note {
 struct Found {
     skills: Vec<Fit>,
     notes: Vec<String>,
+    /// Whether it may hold something worth remembering.
+    lasting: bool,
 }
 
 #[derive(Serialize)]
@@ -76,6 +78,7 @@ pub fn recall(mut input: impl Read) -> Result<String, crate::git::Error> {
             .take(MOST_NOTES)
             .map(str::to_owned)
             .collect(),
+        lasting: lasting(&asked.text),
     };
     Ok(serde_json::to_string(&found).expect("plain data always encodes") + "\n")
 }
@@ -206,6 +209,63 @@ fn wanted(about: &str) -> String {
         .split_inclusive(". ")
         .filter(|part| !NOT.iter().any(|not| part.trim_start().starts_with(not)))
         .collect()
+}
+
+/// Whether this sounds like a preference, a correction or a decision that will
+/// still matter later. Claude then judges; this only decides when to ask it to.
+fn lasting(text: &str) -> bool {
+    const SAID: [&str; 24] = [
+        "from now on",
+        "going forward",
+        "in future",
+        "in the future",
+        "next time",
+        "remember that",
+        "remember to",
+        "remember this",
+        "keep in mind",
+        "we decided",
+        "we agreed",
+        "we've decided",
+        "we've agreed",
+        "our convention",
+        "the rule is",
+        "we always",
+        "we never",
+        "i prefer",
+        "i don't like",
+        "i hate",
+        "i told you",
+        "i already told",
+        "every time you",
+        "how many times",
+    ];
+    const STARTS: [&str; 5] = [
+        "always ",
+        "never ",
+        "please always ",
+        "please never ",
+        "stop ",
+    ];
+    const FEWEST: usize = 4;
+    let text = text.to_lowercase().replace('’', "'");
+    text.split_inclusive(['.', '!', '?', '\n', ';'])
+        .map(str::trim)
+        .filter(|part| !part.ends_with('?') && part.split_whitespace().count() >= FEWEST)
+        .any(|part| {
+            let corrects = part.starts_with("no, ") || part.starts_with("no i ");
+            corrects
+                || STARTS.iter().any(|start| part.starts_with(start))
+                || SAID.iter().any(|said| part.contains(said))
+        })
+}
+
+/// Whether two notes say nearly the same.
+pub fn alike(a: &str, b: &str) -> bool {
+    const ENOUGH: f64 = 0.6;
+    let [a, b]: [BTreeSet<String>; 2] = [a, b].map(|text| words(text).into_iter().collect());
+    let all = a.union(&b).count();
+    all > 0 && a.intersection(&b).count() as f64 / all as f64 >= ENOUGH
 }
 
 /// Team decisions that share enough with `text`, best first.
@@ -440,5 +500,39 @@ mod tests {
                 ("ship", "Ships it.")
             ]
         );
+    }
+
+    #[test]
+    fn only_words_that_sound_lasting_are_pointed_out() {
+        for text in [
+            "From now on write the tests first",
+            "No, one should agree. And of course the other one knows more",
+            "Fix the header. Always use pnpm here, never npm",
+            "we decided to keep refunds in cents",
+            "I prefer short answers",
+            "I told you to stop adding comments",
+            "remember that the staging server is slow",
+        ] {
+            assert!(lasting(text), "{text}");
+        }
+        for text in [
+            "Why does this always fail?",
+            "Add a refund button to the order page",
+            "Don't change anything yet",
+            "no",
+            "do you remember what we did?",
+            "the test never finishes, please look",
+            "yes, go on",
+        ] {
+            assert!(!lasting(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn two_notes_are_alike_when_they_say_nearly_the_same() {
+        let a = "Refund amounts are stored in cents";
+        assert!(alike(a, "The refund amount is stored in whole cents"));
+        assert!(!alike(a, "Refund tests use the fake payment server"));
+        assert!(!alike("yes", "no"));
     }
 }

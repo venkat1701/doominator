@@ -34,6 +34,8 @@ export type Link = {
 
 /** Something the team decided, or was asked to. */
 export type Memo = {
+  /** Given in every conversation, not only when it fits. */
+  always?: boolean
   scope: 'project' | 'everywhere' | 'me'
   id: string
   text: string

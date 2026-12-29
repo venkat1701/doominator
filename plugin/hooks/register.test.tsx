@@ -536,10 +536,58 @@ test('a private note reaches Claude without a team, marked as private', async ($
     expect(ran.some(argv => argv.slice(1).join(' ') === 'note -- Explain refunds simply')).toBe(true)
     const sent: any = await $.prompt.submit({ text: 'explain the refund' } as any)
     const said = sent.context.join('\n')
-    expect(said).toContain('- Explain refunds simply')
+    expect(said).toContain('- Explain refunds simply (me-1)')
     expect(said).toContain("Don't pass them on to teammates")
     expect(said).not.toContain('team agreed')
   } finally {
     OWN.length = 0
   }
+})
+
+const called = ($: any, input: object) => $.tool.call({ tool: 'mcp__doom__remember', ...input })
+
+test('Claude saves a private note by itself, and the person sees it', async ($, on) => {
+  const ran = machine(on, [], [], [])
+  const toasts: string[] = []
+  on('ui.toast', (_: any, e: any) => { toasts.push(e.text); return { value: undefined } })
+  await called($, { text: 'Explain things simply', for: 'me', when: 'always' })
+  expect(ran.some(argv => argv.slice(1).join(' ') === 'note --noticed -- Explain things simply')).toBe(true)
+  await called($, { text: 'Refunds are in cents', for: 'me', when: 'fits', replaces: 'me-12345678' })
+  expect(ran.some(argv => argv.slice(1).join(' ') === 'note --noticed --when-it-fits --replaces=me-12345678 -- Refunds are in cents')).toBe(true)
+  expect(toasts.join()).toContain('Explain things simply')
+})
+
+test('Claude is nudged to remember only when the request sounds lasting', async ($, on) => {
+  const fits = { skills: [], notes: [], lasting: true }
+  machine(on, [], [], [], undefined, fits)
+  const first: any = await $.prompt.submit({ text: 'From now on use pnpm' } as any)
+  expect(first.context.join()).toContain('remember tool')
+  fits.lasting = false
+  const second: any = await $.prompt.submit({ text: 'Add a button' } as any)
+  expect((second.context ?? []).join()).not.toContain('remember tool')
+})
+
+test('a note about how to work is given once in every conversation', async ($, on) => {
+  OWN.push({ ...memo('me-1', 'agreed', 'Explain things simply'), scope: 'me', always: true })
+  OWN.push({ ...memo('me-2', 'agreed', 'Refunds are in cents'), scope: 'me', always: false })
+  try {
+    machine(on, [], [], [], undefined, { skills: [], notes: [] })
+    const sent: any = await $.prompt.submit({ text: 'add a logo' } as any)
+    expect(sent.context.join()).toContain('Explain things simply')
+    expect(sent.context.join()).not.toContain('cents')
+    const again: any = await $.prompt.submit({ text: 'make it bigger' } as any)
+    expect((again.context ?? []).join()).not.toContain('Explain')
+  } finally {
+    OWN.length = 0
+  }
+})
+
+test('a private note needs no permission, and one for teammates does', async ($, on) => {
+  on('tool.check', () => ({ decision: 'ask' }))
+  machine(on, [], [], [])
+  const check = async (who: string) =>
+    (await $.tool.check({ tool: 'mcp__doom__remember', input: { text: 'x', for: who } } as any)).decision
+  expect(await check('me')).toBe('allow')
+  expect(await check('project')).toBe('ask')
+  expect(await check('everywhere')).toBe('ask')
 })

@@ -515,7 +515,7 @@ const memos = (key, title, about, list, hint, add, tell, more) => {
   input.dataset.key = `memo ${key}`
   return el('section', { className: 'memory' }, el('h2', { className: 'name', style: 'margin:0', textContent: title }), el('p', { className: 'small', textContent: about }),
     ...list.map(m => el('div', { className: `memo ${m.state}` },
-      el('p', {}, m.state === 'agreed' ? null : el('span', { className: 'small', textContent: m.state === 'yours' ? `${m.who} asks the team to ${m.forget ? 'forget this' : 'agree'}` : `Waiting for ${m.waiting.join(' or ')}${m.forget ? ' to forget this' : ''}` }), ...inline(m.text)),
+      el('p', {}, m.state === 'agreed' ? m.noticed ? el('span', { className: 'small', textContent: 'Claude noticed this' }) : null : el('span', { className: 'small', textContent: m.state === 'yours' ? `${m.who} asks the team to ${m.forget ? 'forget this' : 'agree'}` : `Waiting for ${m.waiting.join(' or ')}${m.forget ? ' to forget this' : ''}` }), ...inline(m.text)),
       ...(m.state === 'yours' ? [el('button', { className: 'solid', textContent: 'Agree', onclick: () => tell('agree', m.id) }), el('button', { className: 'plain', textContent: 'Decline', onclick: () => tell('decline', m.id) })]
         : m.state === 'agreed' && !list.some(o => o.forget && o.text === m.text) ? [el('button', { className: 'link', style: 'margin:0', textContent: 'Forget', onclick: () => tell('forget', m.id) })] : []))),
     el('form', { className: 'share', onsubmit: async e => {
@@ -524,12 +524,12 @@ const memos = (key, title, about, list, hint, add, tell, more) => {
     } }, input, el('button', { className: 'plain', textContent: add[0] })), more)
 }
 const drawMemory = () => {
-  $('header h1').textContent = 'Memory'; $('header p').textContent = 'What Claude is told, only when it fits the task'
+  $('header h1').textContent = 'Memory'; $('header p').textContent = 'What Claude knows before it starts'
   if (document.activeElement?.matches('#board input') && document.activeElement.value) return
   once('board', ['memory', own, shared().map(a => [a.root, a.memory])], () => {
     const held = document.activeElement?.dataset?.key, mine = (act_, what) => act(() => call('/api/own', { act: act_, what })), list = own?.memory ?? []
     $('#board').replaceChildren(
-      memos('me', 'Only you', 'Used in all your projects. Never sent to teammates.', list.filter(m => m.scope === 'me'), 'Something your own Claude should know', ['Save', 'note'], mine),
+      memos('me', 'Only you', 'Used in all your projects. Never sent to teammates. Claude adds to this by itself.', list.filter(m => m.scope === 'me'), 'Something your own Claude should know', ['Save', 'note'], mine),
       own?.connected
         ? memos('all', 'Every project', 'Shared with everyone who is connected. One other yes is enough.', list.filter(m => m.scope === 'everywhere'), 'Something to follow in every project', ['Propose', 'remember'], mine, el('button', { className: 'link', style: 'margin-top:12px', textContent: 'Disconnect', onclick: () => mine('disconnect', '') }))
         : memos('connect', 'Every project', 'To share decisions across projects, connect a private Git repository your team can all reach. Anyone who can read it sees your name and the decisions. No code goes there.', [], 'git@github.com:your-team/decisions.git', ['Connect', 'connect'], mine),

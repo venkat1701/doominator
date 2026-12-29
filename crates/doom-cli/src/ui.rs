@@ -287,7 +287,7 @@ impl Hub {
             "/api/own" => {
                 let what = word("what");
                 let said = match word("act") {
-                    "note" => own::note(what),
+                    "note" => own::note(what, &own::Keep::default()),
                     "remember" => own::remember(what, &[], true),
                     "agree" => own::decide(what, true),
                     "decline" => own::decide(what, false),

@@ -129,6 +129,10 @@ pub struct Memo {
     pub waiting: Vec<String>,
     /// It would take `text` out of memory.
     pub forget: bool,
+    /// Claude gets it in every conversation, not only when it fits.
+    pub always: bool,
+    /// Claude saved it without being asked.
+    pub noticed: bool,
 }
 
 /// A file someone is changing, and the named pieces in it.
@@ -1156,6 +1160,8 @@ impl Space {
                     state,
                     waiting: version.awaiting.iter().map(|d| self.called(*d)).collect(),
                     forget,
+                    always: false,
+                    noticed: false,
                 })
             })
             .collect();
