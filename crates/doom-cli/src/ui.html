@@ -7,12 +7,14 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23fff'%3E%3Crect width='16' height='16' fill='%23000'/%3E%3Ccircle cx='5' cy='4' r='1.6'/%3E%3Ccircle cx='9' cy='4' r='1.6'/%3E%3Ccircle cx='5' cy='8' r='1.6'/%3E%3Ccircle cx='12' cy='8' r='1.6'/%3E%3Ccircle cx='5' cy='12' r='1.6'/%3E%3Ccircle cx='9' cy='12' r='1.6'/%3E%3C/svg%3E">
 <style>
 /* One system: round dots draw every picture, three greys layer the page, white
-   marks the one thing to do. Rows and code use --r, panels and bubbles --R,
+   marks a button to press, and blue means only one thing: this needs you.
+   Dither gives depth to the globe, the mist and the blue card. Rows and code use --r, panels and bubbles --R,
    buttons are pills. Text is 13, 15 or 20. */
 :root {
   color-scheme: dark;
   --bg: #0c0c0e; --panel: #151518; --raise: #202024; --lift: #2b2b30;
   --ink: #ededf0; --body: #c9c9cf; --soft: #93939c;
+  --call: #3543ff; --call-deep: #1c26b8; --call-soft: #8d96ff;
   --r: 12px; --R: 20px;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -25,6 +27,7 @@ h1, h2, p { margin: 0; font-size: inherit; font-weight: 400 }
 .name { color: var(--ink); font-weight: 550 }
 .small, .agent p, .agent time, .group, header p, .person p, .person .state, .brand .count { font-size: 13px; color: var(--soft) }
 .cut, .agent b, .agent p, header p, summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+canvas { display: block; pointer-events: none }
 svg { display: block; flex: none; fill: currentColor }
 #app { height: 100%; display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 10px; padding: 10px }
 #app.team { grid-template-columns: 296px minmax(0, 1fr) 290px }
@@ -39,18 +42,19 @@ circle { transform-box: fill-box; transform-origin: center; transition: scale .6
 nav { display: flex; flex-direction: column; gap: 2px; overflow: auto; padding: 12px 6px }
 .brand { display: flex; align-items: center; gap: 12px; padding: 0 12px 12px; font-size: 20px }
 .brand .count { margin-inline-start: auto; font-weight: 400 }
-.brand .need { background: var(--ink); color: var(--bg); font-weight: 550; padding: 2px 11px; border-radius: 99px }
+.brand .need { background: var(--call); color: #fff; font-weight: 550; padding: 2px 11px; border-radius: 99px }
 .group { padding: 14px 12px 4px }
 .agent { display: grid; grid-template-columns: 32px 1fr auto; column-gap: 14px; align-items: baseline; width: 100%; padding: 11px 12px; border-radius: var(--r); color: var(--soft) }
 .agent svg { grid-row: 1 / 3; align-self: center }
 .agent:hover { background: var(--panel) }
 .agent[aria-current=true] { background: var(--raise) }
-.agent.ask svg, .agent.busy svg { color: var(--ink) }
+.agent.busy svg { color: var(--ink) }
+.agent.ask svg { color: var(--call-soft) }
 .agent p { grid-column: 2 / -1 }
 .agent.ask p { color: var(--ink) }
 
 /* Conversation */
-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--panel); border-radius: var(--R); overflow: hidden }
+main { position: relative; isolation: isolate; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--panel); border-radius: var(--R); overflow: hidden }
 header { display: flex; align-items: center; gap: 12px; padding: 18px 20px 14px 28px }
 header div { flex: 1 }
 #back { display: none }
@@ -81,16 +85,23 @@ details ul { margin: 4px 0 8px 33px; padding: 0; list-style: none }
 details li { font: 13px/1.75 var(--mono) }
 .live { display: flex; gap: 14px; align-items: center; color: var(--ink); margin-block: 18px }
 
+#mist { position: absolute; z-index: -1; inset: auto 0 0; width: 100%; height: 240px; opacity: 0; transition: opacity 1s }
+#mist.on { opacity: 1 }
+
 /* Asking and writing */
 footer { padding: 6px 28px 24px }
 footer > * { max-width: 720px; margin-inline: auto }
-#ask { display: grid; grid-template-columns: auto 1fr; gap: 0 20px; background: var(--raise); border-radius: var(--R); padding: 20px; margin-bottom: 10px }
-#ask > svg { color: var(--ink); grid-row: 1 / 4 }
-#ask pre { max-height: 180px; margin: 10px 0 0; background: var(--panel) }
-#ask p { color: var(--soft); margin-top: 2px }
-.answers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px }
-#ask .plain { background: var(--lift) }
-#ask .plain:hover { background: #38383e }
+#ask { position: relative; isolation: isolate; overflow: hidden; display: grid; grid-template-columns: auto 1fr; gap: 0 20px; background: var(--call); color: #fff; border-radius: var(--R); padding: 22px; margin-bottom: 10px }
+#ask canvas { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100% }
+#ask > svg { grid-row: 1 / 4 }
+#ask .name { color: #fff; font-size: 20px; line-height: 1.4 }
+#ask pre { max-height: 180px; margin: 12px 0 0; background: var(--call-deep); color: #fff }
+#ask p { margin-top: 2px }
+.answers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px }
+#ask .solid { background: #fff }
+#ask .plain { background: var(--call-deep); color: #fff }
+#ask .plain:hover { background: #151d92 }
+#ask :focus-visible { outline-color: #fff }
 form { display: flex; align-items: end; gap: 8px; background: var(--raise); padding: 7px 7px 7px 20px; border-radius: 27px }
 form:focus-within { box-shadow: 0 0 0 1.5px #55555e }
 textarea { flex: 1; font: inherit; color: var(--ink); background: none; border: 0; outline: 0; resize: none; padding: 8px 0; max-height: 200px; field-sizing: content }
@@ -108,14 +119,15 @@ aside > h2 { padding: 0 14px 12px }
 .person .top { display: flex; align-items: center; gap: 12px; color: var(--soft) }
 .person .state { margin-inline-start: auto }
 .person.clash .top, .person.clash .state { color: var(--ink) }
+.person.people .top svg, .person.people .state { color: var(--call-soft) }
 .person p { margin-top: 8px; overflow-wrap: anywhere }
 .person .plain { margin-top: 13px }
 
-#empty { height: 100%; display: grid; align-content: center; justify-items: start; max-width: 480px; margin-inline: auto; padding: 24px }
-#empty svg { color: var(--ink); margin: 0 0 30px -10px }
-#empty h1 { font-size: 20px; margin-bottom: 4px }
+#empty { height: 100%; display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 420px); gap: 70px; align-items: center; justify-content: center; padding: 30px }
+#empty canvas { width: 100%; aspect-ratio: 1 }
+#empty h1 { font-size: 32px; line-height: 1.2; letter-spacing: -.015em; margin-bottom: 10px }
 #empty p { color: var(--soft) }
-#empty pre { user-select: all; width: 100% }
+#empty pre { user-select: all; margin-top: 20px }
 
 @media (max-width: 1080px) { #app, #app.team { grid-template-columns: 270px minmax(0, 1fr) } aside { display: none } }
 @media (max-width: 720px) {
@@ -123,6 +135,7 @@ aside > h2 { padding: 0 14px 12px }
   #app:not(.reading) main { display: none } #app.reading nav { display: none }
   header, footer, #log { padding-inline: 16px } textarea { font-size: 16px } .agent { padding-block: 14px }
   #ask { grid-template-columns: 1fr } #ask > svg { display: none }
+  #empty { grid-template-columns: minmax(0, 1fr); gap: 30px; align-content: center } #empty canvas { order: -1; max-width: 300px }
 }
 </style>
 </head>
@@ -130,6 +143,7 @@ aside > h2 { padding: 0 14px 12px }
 <div id="app" hidden>
   <nav aria-label="Your agents"></nav>
   <main>
+    <canvas id="mist" aria-hidden="true"></canvas>
     <header><button id="back" class="quiet">Agents</button><div><h1 class="name"></h1><p></p></div><button id="stop" class="quiet">Stop</button></header>
     <section id="log" tabindex="-1" aria-label="Conversation"></section>
     <footer>
@@ -151,7 +165,6 @@ const el = (tag, props, ...kids) => { const n = Object.assign(document.createEle
 const DOTS = {
   ask: '........|..+oo+..|..+oo+..|..+oo+..|...++...|...++...|..+oo+..|........', idle: '........|........|...++...|..+oo+..|..+oo+..|...++...|........|........',
   busy: '........|........|........|........|........|........|........|........', doom: '........|.oooo+..|.oo++o+.|.oo..oo.|.oo..oo.|.oo++o+.|.oooo+..|........',
-  off: '........|.+....+.|..o++o..|..+oo+..|..+oo+..|..o++o..|.+....+.|........',
   run: '       |o      | o     |  o    | o     |o  oooo|       ', read: '       |ooooooo|       |ooooo  |       |ooooooo|       ', edit: '     o |    ooo|   ooo |  ooo  | ooo   |ooo    |oo     ',
   search: ' ooo   |o   o  |o   o  |o   o  | ooo   |     o |      o', told: ' ooooo |o     o|o     o|o     o| ooooo |  o    | o     ', use: '   o   |   o   |   o   |ooooooo|   o   |   o   |   o   ',
   send: '   o   |  ooo  | o o o |o  o  o|   o   |   o   |   o   ', stop: '+o+|ooo|+o+', back: '   o   |  o    | o     |ooooooo| o     |  o    |   o   ',
@@ -179,6 +192,40 @@ const dots = (name, size = 21, key) => {
   return n
 }
 const did = text => dots({ Ran: 'run', Read: 'read', Edited: 'edit', Wrote: 'edit', Searched: 'search', Told: 'told', doom: 'told' }[text.split(' ')[0]] ?? 'use')
+
+// Dither: a dot is drawn where the picture is brighter than an ordered
+// pattern, so any shade comes out as more or fewer dots of one size.
+const ORDER = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21]
+const drift = (x, y, t) => (Math.sin(x * 1.7 + t) + Math.sin(y * 2.3 - t * .7 + Math.sin(x * 1.1)) + Math.sin((x + y) * 1.3 + t * .5) + Math.sin(x * 3.1 - y * 2.7 + 2)) / 8 + .5
+const SHADES = {
+  // A lit ball with land drifting across it.
+  globe: (x, y, t) => {
+    const u = x * 2 - 1, v = y * 2 - 1, d = u * u + v * v
+    if (d > .98) return 0
+    const z = Math.sqrt(1 - d), lit = Math.max(0, -u * .45 - v * .5 + z * .74), land = drift(Math.atan2(u, z) * 1.5 + t * .35, v * 2.2, 0)
+    return .05 + lit * (land > .5 ? 1.05 : .42)
+  },
+  gone: (x, y, t) => SHADES.globe(x, y, t) * .3,
+  mist: (x, y, t) => y * y * (.25 + .75 * drift(x * 5, y * 1.5, t * .8)) * .8,
+  call: (x, y, t) => Math.max(0, (x - .5) * 2) ** 1.6 * (.35 + drift(x * 3, y * 1.6, t * .5)),
+}
+const paint = c => {
+  const { shade, cell, ink } = c.dataset, size = +cell, w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2)
+  if (!w || !h) return
+  if (c.width !== Math.round(w * sharp) || c.height !== Math.round(h * sharp)) { c.width = Math.round(w * sharp); c.height = Math.round(h * sharp) }
+  const g = c.getContext('2d'), t = performance.now() / 1000
+  g.setTransform(sharp, 0, 0, sharp, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = ink; g.beginPath()
+  for (let j = 0, y = size / 2; y < h; y += size, j++) for (let i = 0, x = size / 2; x < w; x += size, i++) {
+    if (SHADES[shade](x / w, y / h, t) > (ORDER[(j % 8) * 8 + i % 8] + .5) / 64) { g.moveTo(x + size * .42, y); g.arc(x, y, size * .42, 0, 7) }
+  }
+  g.fill()
+}
+const dither = (shade, cell, ink, c = el('canvas')) => { Object.assign(c.dataset, { shade, cell, ink }); c.setAttribute('aria-hidden', 'true'); return c }
+const paintAll = () => document.querySelectorAll('canvas').forEach(c => { if (c.id !== 'mist' || c.className) paint(c) })
+dither('mist', 6, '#2c2c33', $('#mist'))
+// Slow drift, and none at all in a hidden tab or for people who prefer less motion.
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(() => document.hidden || paintAll(), 90)
+addEventListener('resize', paintAll)
 
 // The address carries the secret once; after that this tab remembers it.
 if (location.hash.length > 1) { sessionStorage.doom = location.hash.slice(1); history.replaceState(null, '', '/') }
@@ -253,6 +300,7 @@ const drawAgent = a => {
   $('header h1').textContent = a.project
   $('header p').textContent = [a.branch, a.path.replace(/^\/(Users|home)\/[^/]+/, '~')].filter(Boolean).join(', ')
   $('#stop').hidden = a.status !== 'busy'
+  $('#mist').className = a.status === 'busy' && !a.ask ? 'on' : ''
   const waiting = sending.get(a.id)?.filter(t => !a.items.some(i => i.role === 'you' && i.text.includes(t))) ?? []
   sending.set(a.id, waiting)
   once('log', [a.id, a.items, a.status, !!a.ask, waiting], () => {
@@ -280,17 +328,17 @@ const drawAgent = a => {
     const card = $('#ask'); card.hidden = !a.ask && a.status !== 'waiting'
     if (a.ask) {
       const say = allow => act(() => call('/api/answer', { id: a.id, ask: a.ask.id, allow }))
-      card.replaceChildren(dots('ask', 56), el('h2', { className: 'name', textContent: a.ask.tool === 'Bash' ? 'Run this command?' : /Edit|Write/.test(a.ask.tool) ? 'Change this file?' : `Allow ${a.ask.tool}?` }),
+      card.replaceChildren(dither('call', 6, '#6a75ff'), dots('ask', 56), el('h2', { className: 'name', textContent: a.ask.tool === 'Bash' ? 'Run this command?' : /Edit|Write/.test(a.ask.tool) ? 'Change this file?' : `Allow ${a.ask.tool}?` }),
         el('pre', { textContent: a.ask.detail }), el('div', { className: 'answers' },
           el('button', { className: 'solid', textContent: 'Allow once', onclick: () => say(true) }), el('button', { className: 'plain', textContent: 'Don’t allow', onclick: () => say(false) })))
-    } else if (!card.hidden) card.replaceChildren(dots('ask', 56), el('h2', { className: 'name', textContent: 'It has a question for you' }), el('p', { textContent: 'This one can only be answered in its terminal or the Claude app.' }))
+    } else if (!card.hidden) card.replaceChildren(dither('call', 6, '#6a75ff'), dots('ask', 56), el('h2', { className: 'name', textContent: 'It has a question for you' }), el('p', { textContent: 'This one can only be answered in its terminal or the Claude app.' }))
   })
   box.placeholder = a.status === 'busy' ? 'Add something while it works' : 'What should it do?'
   const names = { people: 'You both decide', clash: 'Clash', waiting: 'Agents talking', agreed: 'Agents agreed', clear: 'Clear' }
   app.classList.toggle('team', !!a.people)
   $('aside').hidden = !a.people
   once('team', [a.id, a.people, a.me], () => $('aside').replaceChildren(el('h2', { className: 'name', textContent: 'Team' }),
-    ...(a.people?.length ? a.people.map(p => el('div', { className: `person ${/people|clash/.test(p.state) ? 'clash' : p.state}` },
+    ...(a.people?.length ? a.people.map(p => el('div', { className: `person ${p.state === 'people' ? 'clash people' : p.state}` },
       el('div', { className: 'top' }, dots(p.state), el('span', { className: 'name', textContent: p.who }), el('span', { className: 'state', textContent: names[p.state] })),
       ...p.clashes.map(t => el('p', {}, ...inline(t))), ...p.said.map(t => el('p', {}, ...inline(t))),
       p.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude', onclick: () => send(`My work clashes with ${p.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) }) : null))
@@ -300,9 +348,9 @@ const drawAgent = a => {
 const draw = () => {
   if (!agents.some(a => a.id === chosen)) choose((agents.find(a => kind(a) === 'ask') ?? agents[0])?.id ?? null, false)
   app.hidden = !agents.length; $('#empty').hidden = !!agents.length
-  if (!agents.length) return once('empty', start, () => $('#empty').replaceChildren(dots('idle', 180), el('h1', { className: 'name', textContent: 'No agents are running' }),
-    el('p', { textContent: 'Run this in any project. The agent shows up here within a few seconds.' }), el('pre', { textContent: start })))
-  drawn.empty = null; drawList(); drawAgent(agents.find(a => a.id === chosen))
+  if (!agents.length) { once('empty', start, () => $('#empty').replaceChildren(el('div', {}, el('h1', { className: 'name', textContent: 'No agents are running' }),
+    el('p', { textContent: 'Run this in any project. The agent shows up here within a few seconds.' }), el('pre', { textContent: start })), dither('globe', 5, '#ededf0'))); return paintAll() }
+  drawn.empty = null; drawList(); drawAgent(agents.find(a => a.id === chosen)); paintAll()
 }
 const fit = () => { $('#send').disabled = !box.value.trim() }
 const choose = (id, isRead) => {
@@ -331,7 +379,7 @@ addEventListener('keydown', e => {
   $(`nav [data-id="${CSS.escape(chosen)}"]`)?.focus()
 })
 
-const closed = (title, text) => { agents = []; chosen = null; drawn = {}; app.hidden = true; $('#empty').hidden = false; $('#empty').replaceChildren(dots('off', 180), el('h1', { className: 'name', textContent: title }), el('p', { textContent: text }), el('pre', { textContent: 'doom ui' })) }
+const closed = (title, text) => { agents = []; chosen = null; drawn = {}; app.hidden = true; $('#empty').hidden = false; $('#empty').replaceChildren(el('div', {}, el('h1', { className: 'name', textContent: title }), el('p', { textContent: text }), el('pre', { textContent: 'doom ui' })), dither('gone', 5, '#ededf0')); paintAll() }
 ;(async () => {
   for (let version = 0; ;) {
     try { ({ version, agents, start } = await call('/api/state?since=' + version)); draw() }
