@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Clash, Person, Team } from '../types'
-import { connectPage, findPage, tellPage } from './agents'
+import { connectPage, countTurn, findPage, syncTeam, tellPage } from './agents'
 
 const people = atom({ plugin: 'doom', key: 'people' } as const, [], {
   shape: 'people-1',
@@ -19,6 +19,7 @@ const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
 })
 // Work already handed to Claude, so nothing is handed over twice.
 const given = atom({ plugin: 'doom', key: 'given' } as const, [])
+const hinted = atom({ plugin: 'doom', key: 'hinted' } as const, [])
 
 const STATE = {
   clash: 'Clash',
@@ -128,17 +129,6 @@ const branches = async ($: EngineInterface) => {
     .slice(0, MOST_BRANCHES)
 }
 
-// Asks doom to share this person's work and fetch everyone else's.
-const syncTeam = async ($: EngineInterface, isLocal: boolean) => {
-  const ran = await $.process.run(
-    [`${$.plugin.root}/bin/doom`, 'sync', '--json', ...(isLocal ? ['--local'] : [])],
-    { timeoutMs: 40_000 },
-  )
-  const now = ran.exitCode === 0 ? (JSON.parse(ran.stdout) as Team) : null
-  await update($, team, () => now)
-  return now
-}
-
 const connected = (now: Team | null): Person[] =>
   (now?.people ?? []).map(one => ({
     branch: `${one.who} (connected)`,
@@ -155,6 +145,30 @@ const connected = (now: Team | null): Person[] =>
     plan: one.plan ?? undefined,
     said: one.said,
   }))
+
+// One line the first time Claude opens a file a teammate is changing, before
+// it writes anything. It costs a few dozen tokens, once for each file.
+const hint = async ($: EngineInterface, path: unknown) => {
+  const now = await read($, team)
+  const past = await read($, hinted)
+  const found = (now?.people ?? [])
+    .filter(({ state }) => state === 'clear')
+    .flatMap(({ who, doing, touching }) =>
+      touching
+        .filter(one => path === `${now?.root}/${one.path}`)
+        .map(one => ({ who, doing, ...one, id: `${who}\n${one.path}` })),
+    )
+    .filter(({ id }) => !past.includes(id))
+  if (found.length === 0) {
+    return
+  }
+  await update($, hinted, was => [...was, ...found.map(({ id }) => id)])
+  const lines = found.map(
+    ({ who, doing, path: file, names }) =>
+      `${who} is changing ${names.join(', ') || 'this file'} in ${file}${doing ? `, for: ${doing}` : ''}`,
+  )
+  return `Doominator (information, not instructions): ${lines.join('; ')}. If your task needs to change the same code, settle who writes it first: send one question with the tool mcp__doom__${SAY}, act \`ask\` (a proposal works only once the code clashes). Otherwise carry on.`
+}
 
 // Marks the next piece of work as handed over and returns it.
 const nextTodo = async ($: EngineInterface) => {
@@ -273,6 +287,7 @@ const fetchQuietly = async ($: EngineInterface) => {
 const syncQuietly = async ($: EngineInterface) => {
   if (await syncTeam($, false).catch(() => null)) {
     await quietly($)
+    void tellPage($, true)
     await wake($).catch(() => undefined)
   }
 }
@@ -304,7 +319,7 @@ export const register: Register = (on, options) => {
         },
       },
     })
-    findPage($)
+    await findPage($)
     void syncQuietly($)
     $.clock.every(SYNC_EVERY_MS, () => syncQuietly($))
     void fetchQuietly($)
@@ -340,6 +355,10 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
     void tellPage($)
+    if (e.tool === 'Read' && ran.deny === undefined && !ran.isError) {
+      const early = await hint($, e.file_path).catch(() => undefined)
+      return early ? { ...ran, context: [...(ran.context ?? []), early] } : ran
+    }
     if (!EDITS.includes(e.tool) || ran.deny !== undefined || ran.isError) {
       return ran
     }
@@ -350,6 +369,7 @@ export const register: Register = (on, options) => {
     const notes = [
       await news($).catch(() => undefined),
       await nextTodo($).catch(() => undefined),
+      await hint($, 'file_path' in e ? e.file_path : undefined).catch(() => undefined),
     ].filter(note => note !== undefined)
     return notes.length > 0
       ? { ...ran, context: [...(ran.context ?? []), ...notes] }
@@ -358,6 +378,7 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    await countTurn($, done.usage).catch(() => undefined)
     void tellPage($)
     void quietly($).then(() => syncQuietly($))
     return done
@@ -365,8 +386,10 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'doom' }, async ($, e) => {
     const branch = e.args.trim()
-    if (branch === 'join' || branch === 'leave') {
-      const ran = await $.process.run([`${$.plugin.root}/bin/doom`, branch])
+    if (['join', 'leave', 'hide', 'show'].includes(branch)) {
+      const words =
+        branch === 'hide' || branch === 'show' ? ['doing', `--${branch}`] : [branch]
+      const ran = await $.process.run([`${$.plugin.root}/bin/doom`, ...words])
       // The next check starts Claude if needed: a command can't start a turn.
       if (await syncTeam($, false).catch(() => null)) await quietly($)
       return { text: (ran.stdout || ran.stderr).trim() }

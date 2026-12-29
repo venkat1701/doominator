@@ -33,6 +33,7 @@ Tests: `claude plugin test plugin`
 Each person runs `/doom join` once in their copy of the project. After that:
 
 - Every 30 seconds, and when Claude finishes a turn, doominator shares your changed source files and gets everyone else's, through the Git remote you already use. Nothing needs to be committed or pushed.
+- When Claude opens a file a teammate is changing, it gets one line saying so, before it writes anything.
 - When two people's work clashes, their agents settle it: one adapts, or they agree which of them writes one version for both.
 - When it needs a person, Claude explains it and asks you.
 
@@ -41,9 +42,12 @@ Each person runs `/doom join` once in their copy of the project. After that:
 | `/doom` | Opens the panel |
 | `/doom ask Arjun is sign_out still used?` | Asks Arjun's agent |
 | `/doom talk` | Shows what the agents said to each other |
+| `/doom hide`, `/doom show` | Hides your tasks from your team, or shows them again |
 | `/doom leave` | Stops, and removes your shared work from the remote |
 
-What teammates can see: your changed source files, your name and your agent's messages. Anyone who can read the remote can see them too. Your prompts and other changed files, such as `.env`, are not shared. A secret typed into a source file would be.
+What teammates can see: your changed source files, your name, your agent's messages, and the first line of each task you type to Claude. Anyone who can read the remote can see them too. The rest of your prompts and other changed files, such as `.env`, are not shared.
+
+A task that looks like it holds a password, key or long number is held back, and email addresses are taken out. That check is a guess: it can't recognise names or other personal details, so hide your tasks if you type those. A secret typed into a source file would be shared.
 
 `doom try` runs tests on your work merged with a teammate's, so it runs their code on your computer. Claude Code asks you first unless you have allowed it.
 
@@ -52,6 +56,8 @@ Doominator starts at most 12 turns by itself in one session.
 ## See all your agents on one page
 
 Run `doom ui`. A page opens in your browser with every Claude Code session that has this plugin, those waiting for you first. You can read each conversation, send a message, stop a turn, and allow or refuse a permission. The terminal keeps working too: whichever you answer first counts.
+
+**Team** shows, for each project you joined, what everyone's agents are working on, which code they are changing, and whether it clashes with yours. You can edit or hide your own line there. It also counts the turns doominator started and the tokens they used.
 
 The page is served to your computer alone and needs the secret in the address that `doom ui` prints. Don't share that address, because it lets someone on your computer direct your agents. The page uses no tokens.
 

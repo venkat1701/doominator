@@ -15,14 +15,26 @@ export type Person = {
   said?: string[]
 }
 
+/** A file someone is changing, and the named pieces in it. */
+export type Touch = { path: string; names: string[] }
+
+/** The turns doominator started here, and every token they used. */
+export type Spent = { turns: number; tokens: number }
+
 /** What `doom sync --json` prints. */
 export type Team = {
   me: string
+  root: string
+  /** What teammates see this person working on. */
+  doing: { text: string | null; hidden: boolean; held: boolean }
+  touching: Touch[]
   fresh: boolean
   people: {
     who: string
     device: string
     at: number
+    doing: string | null
+    touching: Touch[]
     clashes: string[]
     state: 'clear' | 'clash' | 'waiting' | 'agreed' | 'people'
     plan: string | null
@@ -38,6 +50,8 @@ declare module 'claude-code' {
       told: string
       team: Shaped<Team | null>
       given: string[]
+      hinted: string[]
+      spent: Shaped<Spent>
       hidden: string
       picked: string
       view: 'people' | 'map'
