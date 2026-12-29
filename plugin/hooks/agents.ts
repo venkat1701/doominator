@@ -6,7 +6,7 @@ import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 import type { Spent, Team } from '../types'
 
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
-  shape: 'team-2',
+  shape: 'team-3',
 })
 
 const spent = atom(
@@ -172,6 +172,7 @@ async function report($: EngineInterface) {
     root: now?.root ?? null,
     device: now?.device ?? null,
     links: now?.links ?? [],
+    memory: now?.memory ?? [],
     doing: now?.doing ?? null,
     touching: now?.touching ?? [],
     spent: await read($, spent),
@@ -203,6 +204,19 @@ async function follow($: EngineInterface, order: any) {
     // Goes out now: hiding something should not wait for the next round.
     await syncTeam($, false)
     await tellPage($)
+  }
+  if (order.kind === 'memory') {
+    const ran = await $.process.run([
+      `${$.plugin.root}/bin/doom`,
+      order.act,
+      '--',
+      order.what,
+    ])
+    if (ran.exitCode !== 0) {
+      void $.ui.toast(ran.stderr.trim())
+    }
+    await syncTeam($, false)
+    await tellPage($, true)
   }
   if (order.kind === 'send') {
     // The person typed this on their own page. Without `wait: false` it would

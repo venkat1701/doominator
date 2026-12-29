@@ -52,6 +52,8 @@ pub enum Payload {
         about: BTreeSet<String>,
         text: String,
     },
+    /// The author does not agree to a proposed memory, so it never takes effect.
+    Decline { version: EventId },
 }
 
 /// What a message does. Replies name the message they answer.

@@ -5,6 +5,7 @@ mod cache;
 mod compare;
 mod doing;
 mod git;
+mod recall;
 mod team;
 mod ui;
 
@@ -42,14 +43,35 @@ enum Task {
     /// who can read that remote, along with your name and your agent's messages
     /// to other agents. So is the first line of each task you give Claude, which
     /// `doom doing` can change or hide. Other changed files are never shared.
-    /// Compare your work with every recent branch. Used by the plugin.
-    #[command(hide = true)]
-    Branches,
     Join {
         /// The name teammates see. Your Git name if left out.
         #[arg(long)]
         name: Option<String>,
     },
+    /// Compare your work with every recent branch. Used by the plugin.
+    #[command(hide = true)]
+    Branches,
+    /// Find the skills and team decisions that fit a request. Used by the plugin.
+    #[command(hide = true)]
+    Recall,
+    /// Propose a decision for the whole team to follow.
+    ///
+    /// Everyone's Claude gets it when it fits their task, once the people you
+    /// ask have agreed. Anyone who can read the remote can read it.
+    Remember {
+        text: String,
+        /// Ask only this person. Repeat it for more. Everyone active if left out.
+        #[arg(long)]
+        with: Vec<String>,
+    },
+    /// List what the team decided, and what is waiting for a yes.
+    Memory,
+    /// Agree to a proposed decision.
+    Agree { id: String },
+    /// Say no to a proposed decision.
+    Decline { id: String },
+    /// Propose to drop a decision.
+    Forget { id: String },
     /// Show, change or hide what your team sees you working on.
     Doing {
         /// What to show instead.
@@ -136,6 +158,12 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             Ok(ExitCode::from(u8::from(report.clash)))
         }
         Task::Branches => done(branches::check()?),
+        Task::Recall => done(recall::recall(std::io::stdin().lock())?),
+        Task::Remember { text, with } => done(team::remember(&text, &with)?),
+        Task::Memory => done(team::memory()?),
+        Task::Agree { id } => done(team::decide(&id, true)?),
+        Task::Decline { id } => done(team::decide(&id, false)?),
+        Task::Forget { id } => done(team::forget(&id)?),
         Task::Join { name } => done(team::join(name)?),
         Task::Doing {
             text,

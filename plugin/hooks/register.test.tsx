@@ -28,6 +28,7 @@ const machine = (
   clashing: string[],
   asked: readonly string[] = [],
   team?: { now: unknown },
+  fits: { skills: object[]; notes: string[] } = { skills: [], notes: [] },
 ) => {
   const ran: string[][] = []
   on('ui.open', () => ({ value: { isPlaced: asked === PANEL_OPENS } }))
@@ -54,6 +55,8 @@ const machine = (
     })
     if (e.argv[1] === 'sync')
       return team ? answer(0, JSON.stringify(team.now)) : answer(2, '')
+    if (e.argv[1] === 'recall') return answer(0, JSON.stringify(fits))
+    if (['remember', 'agree', 'memory'].includes(e.argv[1])) return answer(0, 'Agreed.\n')
     if (e.argv[1] === 'say') return answer(0, "Sent to Arjun's agent.\n")
     if (e.argv[1] === 'join') return answer(0, 'Connected as Maya.\n')
     if (e.argv[1] === 'remote') return answer(0, 'origin\n')
@@ -247,6 +250,7 @@ const TEAM = (kind: string, state: string) => ({
   me: 'Maya',
   device: 'me',
   links: [],
+  memory: [],
   root: '/code/shop',
   doing: { text: null, hidden: false, held: false },
   touching: [],
@@ -440,4 +444,58 @@ test('news from teammates reaches the page while this agent is idle', async ($, 
   await start($)
   await settled(seen)
   expect(seen()).toBe(true)
+})
+
+const FITS = {
+  skills: [
+    { name: 'tdd', about: 'Test-driven development' },
+    { name: 'gone', about: 'Not in this session' },
+  ],
+  notes: ['aa11'],
+}
+const memo = (id: string, state: string, text: string) => ({
+  id, state, text, who: 'Arjun', waiting: [], forget: false,
+})
+const REMEMBERED = {
+  now: {
+    ...(TEAM('answer', 'clear') as object),
+    todo: [],
+    memory: [
+      memo('aa11', 'agreed', 'Refund amounts are in cents'),
+      memo('bb22', 'yours', 'Rename everything'),
+      memo('cc33', 'agreed', 'Only sign.ts talks to the login server'),
+    ],
+  },
+}
+
+test('Claude gets what fits a request once, and only what it can load', async ($, on) => {
+  machine(on, [], [], [], REMEMBERED, FITS)
+  on('session.usage', () => ({
+    value: { context: { breakdown: { skills: { skillFrontmatter: [{ name: 'tdd', source: 'userSettings', tokens: 9 }] } } } },
+  }))
+  await joined($)
+  const first: any = await $.prompt.submit({ text: 'test the refund amount' } as any)
+  const said = first.context.join('\n')
+  expect(said).toContain('Refund amounts are in cents')
+  expect(said).toContain('- tdd: ')
+  expect(said).not.toContain('gone')
+  // Nobody here has agreed to this one yet.
+  expect(said).not.toContain('Rename everything')
+  const second: any = await $.prompt.submit({ text: 'test the refund amount' } as any)
+  expect(second.context ?? []).toEqual([])
+})
+
+test('a decision about a file arrives when Claude opens it', async ($, on) => {
+  machine(on, [], [], [], REMEMBERED)
+  await joined($)
+  const ran: any = await $.tool.call({ tool: 'Read', file_path: '/code/shop/src/sign.ts' } as any)
+  expect((ran.context ?? []).join()).toContain('Only sign.ts talks')
+})
+
+test('a person agrees from the prompt', async ($, on) => {
+  const ran = machine(on, [], [], [], REMEMBERED)
+  await joined($)
+  const said = await doom($, 'agree bb22')
+  expect(said.text).toBe('Agreed.')
+  expect(ran.some(argv => argv.slice(1).join(' ') === 'agree -- bb22')).toBe(true)
 })

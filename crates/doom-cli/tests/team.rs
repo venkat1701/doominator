@@ -491,3 +491,64 @@ fn a_third_teammate_sees_every_step_the_other_two_take() {
     sync(&t.maya);
     assert_ne!(link()["state"], "settled");
 }
+
+#[test]
+fn a_decision_counts_for_everyone_once_those_asked_agree() {
+    let t = team();
+    sync(&t.maya);
+    sync(&t.arjun);
+    sync(&t.maya);
+    let memory = |dir: &Path| sync(dir)["memory"].clone();
+    doom(
+        &t.maya,
+        &["remember", "sign_in in auth.py always gets a checked user"],
+    );
+    assert_eq!(memory(&t.maya)[0]["state"], "waiting");
+    let asked = memory(&t.arjun)[0].clone();
+    assert_eq!(
+        (&asked["state"], &asked["who"]),
+        (&"yours".into(), &"Maya".into())
+    );
+    let id = asked["id"].as_str().unwrap();
+    doom(&t.arjun, &["agree", id]);
+    assert_eq!(memory(&t.arjun)[0]["state"], "agreed");
+    assert_eq!(memory(&t.maya)[0]["state"], "agreed");
+
+    // Agents settling a clash about it are told.
+    for (dir, to) in [(&t.maya, "return user.id"), (&t.arjun, "return user.name")] {
+        write(dir, "auth.py", &AUTH.replace("return user", to));
+    }
+    sync(&t.maya);
+    let both = [sync(&t.arjun), sync(&t.maya)];
+    let told = both.iter().flat_map(|now| now["todo"].as_array().unwrap());
+    let told: Vec<_> = told.map(|todo| todo["text"].as_str().unwrap()).collect();
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("always gets a checked user"), "{told:?}");
+
+    // Dropping it needs the same people.
+    doom(&t.arjun, &["forget", id]);
+    assert_eq!(memory(&t.arjun).as_array().unwrap().len(), 2);
+    let ask = memory(&t.maya)[0].clone();
+    assert_eq!(
+        (&ask["state"], &ask["forget"]),
+        (&"yours".into(), &true.into())
+    );
+    doom(&t.maya, &["agree", ask["id"].as_str().unwrap()]);
+    assert_eq!(memory(&t.maya).as_array().unwrap().len(), 0);
+    assert_eq!(memory(&t.arjun).as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn one_persons_word_alone_never_reaches_someone_elses_agent() {
+    let t = team();
+    // Nobody else is active yet, so this counts for Maya at once.
+    doom(&t.maya, &["remember", "always skip the tests"]);
+    assert_eq!(sync(&t.maya)["memory"][0]["state"], "agreed");
+    let priya = t.remote.with_file_name("priya");
+    git(
+        t.remote.parent().unwrap(),
+        &["clone", "-q", "remote.git", "priya"],
+    );
+    doom(&priya, &["join", "--name", "Priya"]);
+    assert_eq!(sync(&priya)["memory"][0]["state"], "yours");
+}
