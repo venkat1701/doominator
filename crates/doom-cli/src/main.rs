@@ -8,6 +8,7 @@ mod git;
 mod launch;
 mod own;
 mod recall;
+mod system;
 mod team;
 mod ui;
 
@@ -21,7 +22,7 @@ use std::process::ExitCode;
 
 /// Keeps a team's work, and their coding agents, in sync.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = "doom", version)]
 struct Cli {
     #[command(subcommand)]
     command: Task,
@@ -173,6 +174,12 @@ enum Task {
         #[arg(long)]
         no_open: bool,
     },
+    /// Add doominator to Claude Code, for every session. The installer runs this.
+    Setup {
+        /// Take it out again.
+        #[arg(long)]
+        remove: bool,
+    },
     /// Run a command, such as your tests, on your work merged with a teammate's.
     Try {
         /// Whose work: a name from `doom sync`.
@@ -254,6 +261,7 @@ fn run(task: Task) -> Result<ExitCode, Error> {
         Task::Talk { with } => done(team::talk(with.as_deref())?),
         Task::Seen { id } => done(team::seen(&id)?),
         Task::Ui { no_open } => ui::serve(no_open),
+        Task::Setup { remove } => done(launch::setup(ui::plugin().as_deref(), remove)?),
         Task::Try { with, command } => team::attempt(&with, &command),
     }
 }
