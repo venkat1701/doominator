@@ -480,11 +480,11 @@ mod tests {
         let at = |name: &str| home.path().join(name).display().to_string();
         put(
             ".claude/plugins/installed_plugins.json",
-            &format!(
-                r#"{{"plugins":{{"kit@m":[{{"installPath":"{}"}}],"off@m":[{{"installPath":"{}"}}]}}}}"#,
-                at("p/on"),
-                at("p/off")
-            ),
+            &serde_json::json!({ "plugins": {
+                "kit@m": [{ "installPath": at("p/on") }],
+                "off@m": [{ "installPath": at("p/off") }],
+            } })
+            .to_string(),
         );
         put(
             ".claude/settings.json",

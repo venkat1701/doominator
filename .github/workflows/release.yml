@@ -44,7 +44,10 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup target add ${{ matrix.targets }}
       # It links Linux programs that need nothing from the system they run on.
       - if: runner.os == 'Linux'
-        run: pipx install cargo-zigbuild==0.25.1 && pipx inject cargo-zigbuild ziglang==0.17.1
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install -q cargo-zigbuild==0.25.1 ziglang==0.17.1
+          echo "$RUNNER_TEMP/zig/bin" >>"$GITHUB_PATH"
       - run: |
           if [ "$RUNNER_OS" = Linux ]; then build=zigbuild; else build=build; fi
           for target in ${{ matrix.targets }}; do
