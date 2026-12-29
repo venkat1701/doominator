@@ -2,7 +2,6 @@
 //! nothing. Every file here can be deleted at any time.
 
 use crate::git::{Error, Repo};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub struct Cache {
@@ -17,8 +16,7 @@ impl Key {
     pub fn new() -> Self {
         let mut key = Self(blake3::Hasher::new());
         if let Ok(about) = std::env::current_exe().and_then(|path| path.metadata()) {
-            key.add(format!("{} {}", about.size(), about.mtime_nsec()));
-            key.add(about.mtime().to_le_bytes());
+            key.add(crate::system::stamp(&about));
         }
         key
     }
@@ -62,9 +60,21 @@ impl Cache {
 
 /// Replace a file completely or not at all, readable by this person alone.
 pub fn save(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    replace(path, bytes, false)
+}
+
+/// The same, and make sure it survives a power cut.
+pub fn save_for_good(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    replace(path, bytes, true)
+}
+
+fn replace(path: &Path, bytes: &[u8], for_good: bool) -> Result<(), Error> {
     let dir = path.parent().expect("always inside doominator's folders");
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     std::io::Write::write_all(&mut file, bytes)?;
+    if for_good {
+        file.as_file().sync_all()?;
+    }
     file.persist(path).map_err(|e| e.error)?;
     Ok(())
 }

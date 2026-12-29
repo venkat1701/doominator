@@ -4,7 +4,7 @@
 //! holds its signed messages and `work` its current source files. With one
 //! writer each, nothing here can conflict.
 
-use crate::cache::{Cache, Key};
+use crate::cache::{Cache, Key, save_for_good};
 use crate::compare::{Comparison, Snapshot};
 use crate::doing::{Doing, first_line, looks_secret};
 use crate::git::{Error, Ref, Repo, Work};
@@ -237,7 +237,7 @@ pub fn doing(text: Option<&str>, hide: bool, show: bool, typed: bool) -> Result<
         None => {}
     }
     let saved = serde_json::to_vec(&doing).expect("plain data always encodes");
-    save(&space.dir.join("doing"), &saved)?;
+    save_for_good(&space.dir.join("doing"), &saved)?;
     Ok(match doing.shared() {
         _ if doing.hidden => {
             "Your team doesn't see your tasks. To show them: doom doing --show\n".into()
@@ -457,7 +457,7 @@ pub fn seen(id: &str) -> Result<String, Error> {
     let path = space.dir.join("seen");
     let mut all = std::fs::read_to_string(&path).unwrap_or_default();
     let _ = writeln!(all, "{}", plain(id, 100));
-    save(&path, all.as_bytes())?;
+    save_for_good(&path, all.as_bytes())?;
     Ok(String::new())
 }
 
@@ -513,9 +513,9 @@ impl Space {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret).map_err(|e| Error::Refused(e.to_string()))?;
         std::fs::create_dir_all(&dir)?;
-        save(&dir.join("key"), &secret)?;
+        save_for_good(&dir.join("key"), &secret)?;
         if let Some(space) = space {
-            save(&dir.join("space"), hex(&space).as_bytes())?;
+            save_for_good(&dir.join("space"), hex(&space).as_bytes())?;
         }
         let shared = Self::open(repo).and_then(|mut space| {
             space.load(&[])?;
@@ -569,7 +569,7 @@ impl Space {
             Some(space) => space,
             None => {
                 let space = blake3::derive_key(SPACE_CONTEXT, repo.first_commits()?.as_bytes());
-                save(&dir.join("space"), hex(&space).as_bytes())?;
+                save_for_good(&dir.join("space"), hex(&space).as_bytes())?;
                 space
             }
         };
@@ -688,7 +688,7 @@ impl Space {
         let size = u32::try_from(bytes.len()).expect("events are at most 64 KiB");
         all.extend(size.to_le_bytes());
         all.extend(bytes);
-        save(&path, &all)?;
+        save_for_good(&path, &all)?;
         self.log.insert(event).map_err(refuse)?;
         Ok(())
     }
@@ -732,7 +732,9 @@ impl Space {
         let inside = |path: &PathBuf| {
             let path = path.canonicalize().ok()?;
             let path = path.strip_prefix(&real).ok()?.to_str()?;
-            doom_map::reads(path).then(|| path.to_owned())
+            // Git writes `/` on every system.
+            let path = path.replace(std::path::MAIN_SEPARATOR, "/");
+            doom_map::reads(&path).then_some(path)
         };
         let mut paths: Vec<String> = paths.iter().rev().filter_map(inside).collect();
         paths.truncate(MOST_READ);
@@ -755,7 +757,7 @@ impl Space {
         known.retain(|_, one| now() - one.at <= READ_SECONDS);
         known.insert(by, Known { at: now(), paths });
         let known = serde_json::to_vec(&known).expect("plain data always encodes");
-        save(&self.dir.join("read"), &known)
+        save_for_good(&self.dir.join("read"), &known)
     }
 
     /// What teammates are told this person's agents have read.
@@ -808,7 +810,7 @@ impl Space {
             return Ok(());
         }
         self.repo.share(&refs)?;
-        save(&sent, now.join("\n").as_bytes())
+        save_for_good(&sent, now.join("\n").as_bytes())
     }
 
     /// Connected teammates with recent work, compared with mine.
@@ -1402,7 +1404,7 @@ impl Space {
             String::new()
         };
         if one_sided(false) {
-            save(&self.dir.join("adapting"), about.join("\n").as_bytes()).ok();
+            save_for_good(&self.dir.join("adapting"), about.join("\n").as_bytes()).ok();
             add(
                 id("adapt"),
                 "adapt",
@@ -1535,12 +1537,6 @@ fn one_called<'a>(peers: &'a [Peer], name: &str) -> Result<&'a Peer, Error> {
 fn plain(text: &str, most: usize) -> String {
     let clean = text.chars().filter(|c| *c == '\n' || !c.is_control());
     clean.take(most).collect::<String>().trim().to_owned()
-}
-
-/// Replace a file completely, and make sure it survives a power cut.
-fn save(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    crate::cache::save(path, bytes)?;
-    Ok(std::fs::File::open(path)?.sync_all()?)
 }
 
 fn hex(bytes: &[u8]) -> String {

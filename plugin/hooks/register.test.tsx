@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import { door, program, step } from './agents'
 
 const NOW = 1_800_000_000
 const BAND = {
@@ -590,4 +591,11 @@ test('a private note needs no permission, and one for teammates does', async ($,
   expect(await check('me')).toBe('allow')
   expect(await check('project')).toBe('ask')
   expect(await check('everywhere')).toBe('ask')
+})
+
+test('finds its program and the page on every system', async () => {
+  expect(program('/Users/maya/doom')).toBe('/Users/maya/doom/bin/doom')
+  expect(program('C:\\Users\\maya\\doom')).toBe('C:\\Users\\maya\\doom/bin/doom.exe')
+  expect(door('http://127.0.0.1:4666/#abc\n')).toEqual({ url: 'http://127.0.0.1:4666', secret: 'abc' })
+  expect(step('Read', { file_path: 'C:\\shop\\cart.py' })).toBe('Read cart.py')
 })

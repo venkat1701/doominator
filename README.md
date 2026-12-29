@@ -35,25 +35,49 @@ Clashes with origin/arjun/rename:
 
 ## Install
 
-You need Claude Code, Git and Rust, on macOS or Linux. There are no prebuilt
-binaries yet.
+macOS and Linux:
+
+```sh
+curl -fsSL https://github.com/venkat1701/doominator/releases/latest/download/install.sh | sh
+```
+
+Windows, in PowerShell:
+
+```powershell
+irm https://github.com/venkat1701/doominator/releases/latest/download/install.ps1 | iex
+```
+
+You need Claude Code and Git 2.29 or newer. The installer adds the plugin to
+Claude Code and puts `doom` on your PATH, without root or administrator rights.
+Run it again to update.
+
+Or let your agent do it. Paste this into Claude Code:
+
+```
+Read https://raw.githubusercontent.com/venkat1701/doominator/main/SETUP.md and set up doominator for me.
+```
+
+To remove it, run `doom setup --remove` and delete `~/.doominator/app`.
+
+<details>
+<summary>Build it yourself</summary>
+
+With Rust installed:
 
 ```sh
 git clone https://github.com/venkat1701/doominator
 cd doominator
 cargo build --release
 mkdir -p plugin/bin && cp target/release/doom plugin/bin/
+plugin/bin/doom setup
 ```
+
+</details>
 
 ## Usage
 
-Start Claude Code in your project with the plugin loaded:
-
-```sh
-claude --plugin-dir /path/to/doominator/plugin
-```
-
-You are now warned about clashes with any branch your teammates have pushed.
+Start `claude` in your project as usual. It now warns you about clashes with any
+branch your teammates have pushed.
 
 To include work that isn't pushed yet, and to let the agents talk to each other,
 everyone on the team runs this once in the project:
@@ -94,7 +118,7 @@ touches security, payments or stored data, they stop and ask you.
 
 ### A page for all your agents
 
-`plugin/bin/doom ui` opens a local page with every session that has the plugin.
+`doom ui` opens a local page with every session that has the plugin.
 You can start an agent, reply to it, stop it, or answer its permission prompts. The
 Team view at the top of this README is part of it.
 
@@ -153,7 +177,6 @@ needs Claude Code.
 - It isn't perfect at finding clashes. On 36 saved pairs of agent changes it
   found all 11 conflicts, and raised one false alarm on 18 clean merges.
 - Whether it saves tokens overall hasn't been measured.
-- Windows isn't supported.
 
 ## Contributing
 

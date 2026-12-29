@@ -61,7 +61,7 @@ pub fn recall(mut input: impl Read) -> Result<String, crate::git::Error> {
     input.read_to_string(&mut text)?;
     let asked: Asked = serde_json::from_str(&text)
         .map_err(|_| crate::git::Error::Refused("that was not the JSON this expects".into()))?;
-    let home = std::env::home_dir().unwrap_or_default();
+    let home = crate::system::home().unwrap_or_default();
     let here = std::env::current_dir()?;
     let all = skills(&home, &here);
     let found = Found {
@@ -480,11 +480,11 @@ mod tests {
         let at = |name: &str| home.path().join(name).display().to_string();
         put(
             ".claude/plugins/installed_plugins.json",
-            &format!(
-                r#"{{"plugins":{{"kit@m":[{{"installPath":"{}"}}],"off@m":[{{"installPath":"{}"}}]}}}}"#,
-                at("p/on"),
-                at("p/off")
-            ),
+            &serde_json::json!({ "plugins": {
+                "kit@m": [{ "installPath": at("p/on") }],
+                "off@m": [{ "installPath": at("p/off") }],
+            } })
+            .to_string(),
         );
         put(
             ".claude/settings.json",

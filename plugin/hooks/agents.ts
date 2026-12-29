@@ -33,15 +33,41 @@ let movedAt = 0
 let turnId: string | undefined
 let status: { status: string; waitingFor?: string } = { status: 'idle' }
 
+const isWindows = (root: string) => /^([a-z]:|\\\\)/i.test(root)
+
+// The program that came with the plugin installed at `root`.
+export const program = (root: string) =>
+  `${root}/bin/doom${isWindows(root) ? '.exe' : ''}`
+
+// The page writes its address as `http://127.0.0.1:4666/#secret`.
+export const door = (saved: string) => {
+  const [url = '', secret = ''] = saved.trim().split('/#')
+  return { url, secret }
+}
+
 async function post($: EngineInterface, path: string, body: object) {
-  const home = await $.env.get('HOME')
-  const answer = await $.http.fetch(`http://doom${path}`, {
+  const send = {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: await $.session.id(), ...body }),
-    socketPath: `${home}/.doominator/ui.sock`,
     timeoutMs: 40_000,
-  })
+  }
+  const headers = { 'Content-Type': 'application/json' }
+  let answer
+  if (isWindows($.plugin.root)) {
+    const home = await $.env.get('USERPROFILE')
+    const { url, secret } = door(await $.fs.read(`${home}/.doominator/ui.url`))
+    answer = await $.http.fetch(url + path, {
+      ...send,
+      headers: { ...headers, 'X-Doom': secret },
+    })
+  } else {
+    const home = await $.env.get('HOME')
+    answer = await $.http.fetch(`http://doom${path}`, {
+      ...send,
+      headers,
+      socketPath: `${home}/.doominator/ui.sock`,
+    })
+  }
   if (!answer.ok) {
     throw new Error(`doom ui answered ${answer.status}`)
   }
@@ -71,7 +97,7 @@ export const forget = () => {
 let hasOwn = false
 export async function refreshOwn($: EngineInterface, isLocal: boolean) {
   const ran = await $.process.run(
-    [`${$.plugin.root}/bin/doom`, 'memory', '--json', ...(isLocal ? ['--local'] : [])],
+    [program($.plugin.root), 'memory', '--json', ...(isLocal ? ['--local'] : [])],
     { timeoutMs: 40_000 },
   )
   const { memory } = JSON.parse(ran.stdout) as { memory: Memo[] }
@@ -90,7 +116,7 @@ export async function syncTeam($: EngineInterface, isLocal: boolean) {
   const by = await $.session.id().catch(() => undefined)
   const turn = ++asked
   const ran = await $.process.run(
-    [`${$.plugin.root}/bin/doom`, 'sync', '--json', ...(isLocal ? ['--local'] : []), ...(by ? [`--by=${by}`, ...known.map(path => `--read=${path}`)] : [])],
+    [program($.plugin.root), 'sync', '--json', ...(isLocal ? ['--local'] : []), ...(by ? [`--by=${by}`, ...known.map(path => `--read=${path}`)] : [])],
     { timeoutMs: 40_000 },
   )
   const now = ran.exitCode === 0 ? (JSON.parse(ran.stdout) as Team) : null
@@ -130,7 +156,7 @@ async function noteTask($: EngineInterface, text: string) {
   }
   if (await read($, team)) {
     await $.process.run([
-      `${$.plugin.root}/bin/doom`,
+      program($.plugin.root),
       'doing',
       '--typed',
       '--',
@@ -140,7 +166,7 @@ async function noteTask($: EngineInterface, text: string) {
   }
 }
 
-const nameOf = (path: unknown) => String(path ?? '').split('/').pop() ?? ''
+const nameOf = (path: unknown) => String(path ?? '').split(/[\\/]/).pop() ?? ''
 const firstLine = (text: unknown) =>
   (String(text ?? '').split('\n')[0] ?? '').slice(0, 200)
 
@@ -232,7 +258,7 @@ async function follow($: EngineInterface, order: any) {
   }
   if (order.kind === 'doing') {
     await $.process.run([
-      `${$.plugin.root}/bin/doom`,
+      program($.plugin.root),
       'doing',
       ...(typeof order.text === 'string'
         ? ['--', order.text]
@@ -247,7 +273,7 @@ async function follow($: EngineInterface, order: any) {
   }
   if (order.kind === 'memory') {
     const ran = await $.process.run([
-      `${$.plugin.root}/bin/doom`,
+      program($.plugin.root),
       order.act,
       '--',
       order.what,

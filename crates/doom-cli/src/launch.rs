@@ -5,18 +5,21 @@
 
 use crate::git::Error;
 use crate::own;
+use crate::system::claude;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(40);
 const MOST: usize = 40;
+/// The name in `.claude-plugin/marketplace.json`.
+const MARKET: &str = "doominator";
 
 /// Folders this person has used Claude Code in and trusts, latest first.
 pub fn projects() -> Vec<Value> {
     let read = || {
-        let file = PathBuf::from(std::env::var_os("HOME")?).join(".claude.json");
+        let file = crate::system::home().ok()?.join(".claude.json");
         serde_json::from_slice::<Value>(&std::fs::read(file).ok()?).ok()
     };
     let known = read().unwrap_or_default();
@@ -42,7 +45,7 @@ pub fn start(plugin: Option<&Path>, path: &str, task: &str) -> Result<String, Er
             "run `claude` in that folder once and say you trust it, then try again".into(),
         ));
     }
-    let mut claude = Command::new("claude");
+    let mut claude = claude();
     claude.current_dir(path).arg("--bg");
     if let Some(plugin) = plugin {
         claude.arg("--plugin-dir").arg(plugin);
@@ -72,7 +75,30 @@ pub fn started() -> Vec<String> {
 pub fn stop(session: &str) -> Result<(), Error> {
     let id = started().into_iter().find(|id| session.starts_with(id));
     let id = id.ok_or_else(|| Error::Refused("close that one in its own terminal".into()))?;
-    run(Command::new("claude").args(["stop", &id])).map(|_| ())
+    run(claude().args(["stop", &id])).map(|_| ())
+}
+
+/// Add the plugin this program came with to Claude Code, or take it out.
+pub fn setup(plugin: Option<&Path>, remove: bool) -> Result<String, Error> {
+    if remove {
+        run(claude().args(["plugin", "marketplace", "remove", MARKET]))?;
+        return Ok(
+            "Removed from Claude Code. Your notes are still in .doominator in your home folder.\n"
+                .into(),
+        );
+    }
+    let app = plugin
+        .and_then(Path::parent)
+        .filter(|app| app.join(".claude-plugin/marketplace.json").is_file())
+        .ok_or_else(|| {
+            Error::Refused("the plugin is not next to this program; use the installer".into())
+        })?;
+    // Added again after an update, or when the folder moved.
+    let _ = run(claude().args(["plugin", "marketplace", "remove", MARKET]));
+    run(claude().args(["plugin", "marketplace", "add"]).arg(app))?;
+    let name = format!("doom@{MARKET}");
+    run(claude().args(["plugin", "install", &name, "--scope", "user"]))?;
+    Ok("Added to Claude Code. It is on in every session you start from now.\n".into())
 }
 
 fn is_id(word: &str) -> bool {

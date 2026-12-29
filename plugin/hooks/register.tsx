@@ -3,6 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Clash, Memo, Person, Team } from '../types'
 import {
+  program,
   allMemory,
   connectPage,
   countTurn,
@@ -106,7 +107,7 @@ const git = async ($: EngineInterface, ...args: string[]) => {
 
 const check = async ($: EngineInterface, branch: string) => {
   const ran = await $.process.run([
-    `${$.plugin.root}/bin/doom`,
+    program($.plugin.root),
     'clash',
     '--',
     branch,
@@ -200,7 +201,7 @@ const decisions = (texts: string[]) =>
 // something does, and none when nothing does.
 const recall = async ($: EngineInterface, text: string) => {
   const agreed = (await allMemory($)).filter(({ state }) => state === 'agreed')
-  const ran = await $.process.run([`${$.plugin.root}/bin/doom`, 'recall'], {
+  const ran = await $.process.run([program($.plugin.root), 'recall'], {
     stdin: JSON.stringify({
       text: text.slice(0, 4000),
       notes: agreed.map(one => ({ id: one.id, text: one.text })),
@@ -239,7 +240,7 @@ const recall = async ($: EngineInterface, text: string) => {
 
 // Decisions that name a file, when Claude opens it.
 const decided = async ($: EngineInterface, path: unknown) => {
-  const name = String(path ?? '').split('/').pop()
+  const name = String(path ?? '').split(/[\\/]/).pop()
   const about = (await allMemory($)).filter(
     ({ state, text }) => state === 'agreed' && name && text.includes(name),
   )
@@ -256,7 +257,7 @@ const nextTodo = async ($: EngineInterface) => {
   if (todo) {
     await update($, given, was => [...was, todo.id])
     if (todo.kind === 'answered' || todo.kind === 'people') {
-      await $.process.run([`${$.plugin.root}/bin/doom`, 'seen', todo.id])
+      await $.process.run([program($.plugin.root), 'seen', todo.id])
     }
   }
   return todo && brief(todo)
@@ -285,7 +286,7 @@ const wake = async ($: EngineInterface) => {
 // Compares with every recent branch. `synced` is a check of connected teammates
 // already on its way, so the two run side by side.
 const refresh = async ($: EngineInterface, synced?: Promise<unknown>) => {
-  const ran = await $.process.run([`${$.plugin.root}/bin/doom`, 'branches'])
+  const ran = await $.process.run([program($.plugin.root), 'branches'])
   await synced
   const others = connected(await read($, team))
   const found = (
@@ -469,7 +470,7 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: `mcp__doom__${SAY}` }, async ($, e) => {
     const { act, to, text, i_write } = e as Record<string, unknown>
     const ran = await $.process.run([
-      `${$.plugin.root}/bin/doom`,
+      program($.plugin.root),
       'say',
       `--to=${to}`,
       `--text=${text}`,
@@ -506,7 +507,7 @@ export const register: Register = (on, options) => {
           ]
         : ['remember', ...(who === 'everywhere' ? ['--everywhere'] : [])]
     const ran = await $.process.run([
-      `${$.plugin.root}/bin/doom`,
+      program($.plugin.root),
       ...words,
       '--',
       String(text),
@@ -577,7 +578,7 @@ export const register: Register = (on, options) => {
     if (['join', 'leave', 'hide', 'show'].includes(branch)) {
       const words =
         branch === 'hide' || branch === 'show' ? ['doing', `--${branch}`] : [branch]
-      const ran = await $.process.run([`${$.plugin.root}/bin/doom`, ...words])
+      const ran = await $.process.run([program($.plugin.root), ...words])
       // The next check starts Claude if needed: a command can't start a turn.
       if (await syncTeam($, false).catch(() => null)) await quietly($)
       return { text: (ran.stdout || ran.stderr).trim() }
@@ -587,7 +588,7 @@ export const register: Register = (on, options) => {
     if (branch === 'memory' || branch === 'disconnect' || (rest.length > 0 && isAct)) {
       const words = act === 'remember-everywhere' ? ['remember', '--everywhere'] : [act]
       const ran = await $.process.run([
-        `${$.plugin.root}/bin/doom`,
+        program($.plugin.root),
         ...words,
         ...(rest.length > 0 ? ['--', branch.slice(act.length).trim()] : []),
       ])
@@ -600,7 +601,7 @@ export const register: Register = (on, options) => {
     if (branch === 'talk' || branch.startsWith('talk ')) {
       const who = branch.slice(5).trim()
       const ran = await $.process.run([
-        `${$.plugin.root}/bin/doom`,
+        program($.plugin.root),
         'talk',
         ...(who ? ['--', who] : []),
       ])
@@ -621,7 +622,7 @@ export const register: Register = (on, options) => {
         }
       }
       const ran = await $.process.run([
-        `${$.plugin.root}/bin/doom`,
+        program($.plugin.root),
         'say',
         `--to=${to}`,
         `--text=${rest.slice(to.length).trim()}`,
