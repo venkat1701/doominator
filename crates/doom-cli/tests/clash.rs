@@ -133,6 +133,8 @@ fn a_branch_name_cannot_be_an_option_and_errors_are_plain() {
     assert!(text.contains("not inside a git repository"), "{text}");
 }
 
+/// Windows does not allow such a name, so it cannot be made there.
+#[cfg(unix)]
 #[test]
 fn a_teammates_file_name_cannot_control_the_terminal() {
     let dir = repo("", "");
