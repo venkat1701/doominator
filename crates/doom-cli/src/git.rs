@@ -95,7 +95,12 @@ impl Drop for Reader {
 
 impl Repo {
     pub fn open() -> Result<Self, Error> {
+        Self::at(Path::new("."))
+    }
+
+    pub fn at(dir: &Path) -> Result<Self, Error> {
         let out = Command::new("git")
+            .current_dir(dir)
             .args(["rev-parse", "--path-format=absolute", "--git-path"])
             .args(["objects", "--absolute-git-dir", "--show-toplevel"])
             .output()?;

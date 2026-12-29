@@ -6,13 +6,14 @@
 //! news arrives at once and nothing polls quickly.
 
 use crate::git::Error;
+use crate::{launch, own};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -24,6 +25,8 @@ const PORT: u16 = 4666;
 const WAIT: Duration = Duration::from_secs(20);
 /// A session asks for news at least every `WAIT`, so silence means it is gone.
 const GONE: Duration = Duration::from_secs(50);
+/// How old the page's copy of this person's own memory may get.
+const OWN_EVERY: Duration = Duration::from_secs(5);
 const MAX_BODY: u64 = 4 * 1024 * 1024;
 
 #[derive(Default)]
@@ -45,6 +48,9 @@ struct Ask {
 #[derive(Default)]
 struct State {
     version: u64,
+    /// Notes and decisions that are not about one project.
+    own: Value,
+    own_at: Option<Instant>,
     agents: BTreeMap<String, Agent>,
 }
 
@@ -55,9 +61,7 @@ struct Hub {
 }
 
 pub fn serve(no_open: bool) -> Result<ExitCode, Error> {
-    let dir = home()?.join(".doominator");
-    std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, PermissionsExt::from_mode(0o700))?;
+    let dir = own::folder()?;
     let (socket, saved) = (dir.join("ui.sock"), dir.join("ui.url"));
     if UnixStream::connect(&socket).is_ok() {
         let url = std::fs::read_to_string(&saved)?;
@@ -107,7 +111,7 @@ pub fn serve(no_open: bool) -> Result<ExitCode, Error> {
             } else {
                 answer(request, |r| {
                     if guard.is_local(r) && guard.knows(r) {
-                        hub.page(r)
+                        Hub::page(&hub, r)
                     } else {
                         (
                             403,
@@ -249,12 +253,86 @@ impl Hub {
         }
     }
 
+    /// Read this person's own memory again, and tell the page if it changed.
+    fn look(&self, is_local: bool) {
+        let now = own::list(is_local).ok();
+        let now = now.and_then(|text| serde_json::from_str(&text).ok());
+        let mut state = self.lock();
+        if let Some(now) = now
+            && state.own != now
+        {
+            state.own = now;
+            self.touch(&mut state);
+        }
+    }
+
+    /// What the page asks of this computer, and of no one session.
+    fn own(&self, url: &str, body: &Value) -> Option<Reply> {
+        let word = |name: &str| body[name].as_str().unwrap_or_default().trim();
+        let done = match url {
+            "/api/projects" => return Some((200, json!({ "projects": launch::projects() }))),
+            "/api/start" if word("task").is_empty() => {
+                Err(Error::Refused("say what it should do".into()))
+            }
+            "/api/start" => {
+                let id = launch::start(plugin().as_deref(), word("path"), word("task"));
+                id.map(|id| json!({ "id": id }))
+            }
+            "/api/close" => launch::stop(word("id")).map(|()| {
+                let mut state = self.lock();
+                state.agents.remove(word("id"));
+                self.touch(&mut state);
+                json!({})
+            }),
+            "/api/own" => {
+                let what = word("what");
+                let said = match word("act") {
+                    "note" => own::note(what),
+                    "remember" => own::remember(what, &[], true),
+                    "agree" => own::decide(what, true),
+                    "decline" => own::decide(what, false),
+                    "forget" => own::forget(what),
+                    "connect" => own::connect(what, None),
+                    "disconnect" => own::disconnect(),
+                    _ => return Some((404, json!({ "error": "no such action" }))),
+                };
+                self.look(true);
+                let mut state = self.lock();
+                for agent in state.agents.values_mut() {
+                    agent.orders.push(json!({ "kind": "refresh" }));
+                }
+                self.touch(&mut state);
+                said.map(|_| json!({}))
+            }
+            _ => return None,
+        };
+        Some(done.map_or_else(
+            |error| (400, json!({ "error": error.to_string() })),
+            |found| (200, found),
+        ))
+    }
+
     /// What the page may ask.
-    fn page(&self, request: &mut Request) -> Reply {
+    fn page(hub: &Arc<Self>, request: &mut Request) -> Reply {
+        let this = &**hub;
         let url = request.url().to_owned();
         if let Some(since) = url.strip_prefix("/api/state?since=") {
             let since: u64 = since.parse().unwrap_or(0);
-            self.wait(|state| {
+            let is_old = {
+                let mut state = this.lock();
+                let is_old = state.own_at.is_none_or(|at| at.elapsed() > OWN_EVERY);
+                if is_old {
+                    state.own_at = Some(Instant::now());
+                }
+                is_old
+            };
+            if is_old {
+                // It may use the network, and the page should not wait for that.
+                let hub = Arc::clone(hub);
+                std::thread::spawn(move || hub.look(false));
+            }
+            let started = launch::started();
+            this.wait(|state| {
                 let before = state.agents.len();
                 state
                     .agents
@@ -264,13 +342,15 @@ impl Hub {
                 }
                 (since == 0 || state.version != since).then_some(())
             });
-            let state = self.lock();
+            let state = this.lock();
             let agents: Vec<Value> = state
                 .agents
                 .values()
                 .filter(|agent| agent.report.is_object())
                 .map(|agent| {
                     let mut shown = agent.report.clone();
+                    let id = agent.report["id"].as_str().unwrap_or_default();
+                    shown["started"] = started.iter().any(|one| id.starts_with(one)).into();
                     shown["ask"] = agent
                         .ask
                         .as_ref()
@@ -281,13 +361,16 @@ impl Hub {
                 .collect();
             return (
                 200,
-                json!({ "version": state.version, "agents": agents, "start": start() }),
+                json!({ "version": state.version, "agents": agents, "own": state.own, "start": start() }),
             );
         }
         let Some(body) = body(request) else {
             return (400, json!({ "error": "that request made no sense" }));
         };
-        let mut state = self.lock();
+        if let Some(reply) = this.own(&url, &body) {
+            return reply;
+        }
+        let mut state = this.lock();
         let Some(agent) = body["id"].as_str().and_then(|id| state.agents.get_mut(id)) else {
             return (404, json!({ "error": "that session has closed" }));
         };
@@ -327,7 +410,7 @@ impl Hub {
             },
             _ => return (404, json!({ "error": "no such action" })),
         }
-        self.touch(&mut state);
+        this.touch(&mut state);
         (200, json!({}))
     }
 }
@@ -372,21 +455,18 @@ fn refused(error: impl std::fmt::Display) -> Error {
     Error::Refused(format!("could not start the page: {error}"))
 }
 
-/// The command that opens Claude Code with this plugin.
-fn start() -> String {
-    let plugin = std::env::current_exe().ok().and_then(|exe| {
-        let dir = exe.parent()?.parent()?;
-        dir.join(".claude-plugin").is_dir().then(|| dir.to_owned())
-    });
-    plugin.map_or("claude".into(), |dir| {
-        format!("claude --plugin-dir '{}'", dir.display())
-    })
+/// The plugin this program came with.
+fn plugin() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.parent()?;
+    dir.join(".claude-plugin").is_dir().then(|| dir.to_owned())
 }
 
-fn home() -> Result<PathBuf, Error> {
-    let home = std::env::var_os("HOME").filter(|home| Path::new(home).is_absolute());
-    home.map(PathBuf::from)
-        .ok_or_else(|| Error::Refused("HOME is not set".into()))
+/// The command that opens Claude Code with this plugin.
+fn start() -> String {
+    plugin().map_or("claude".into(), |dir| {
+        format!("claude --plugin-dir '{}'", dir.display())
+    })
 }
 
 fn open(url: &str) {

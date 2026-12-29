@@ -34,6 +34,7 @@ export type Link = {
 
 /** Something the team decided, or was asked to. */
 export type Memo = {
+  scope: 'project' | 'everywhere' | 'me'
   id: string
   text: string
   who: string
@@ -76,6 +77,8 @@ declare module 'claude-code' {
       given: string[]
       hinted: string[]
       recalled: string[]
+      /** Memory that is not about one project. */
+      own: Shaped<Memo[]>
       spent: Shaped<Spent>
       hidden: string
       picked: string

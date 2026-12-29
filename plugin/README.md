@@ -43,8 +43,11 @@ Each person runs `/doom join` once in their copy of the project. After that:
 | `/doom ask Arjun is sign_out still used?` | Asks Arjun's agent |
 | `/doom talk` | Shows what the agents said to each other |
 | `/doom hide`, `/doom show` | Hides your tasks from your team, or shows them again |
-| `/doom memory` | Lists what the team decided, and what waits for a yes |
+| `/doom memory` | Lists your notes, what the team decided, and what waits for a yes |
 | `/doom remember Amounts are in cents` | Asks the team to agree on something |
+| `/doom note Explain things simply` | Remembers something for you alone |
+| `/doom connect ADDRESS`, `/doom disconnect` | Starts or stops sharing decisions across projects |
+| `/doom remember-everywhere Dates are in UTC` | Asks everyone connected to agree on something for every project |
 | `/doom agree ID`, `/doom decline ID`, `/doom forget ID` | Answers, or asks to drop a decision |
 | `/doom leave` | Stops, and removes your shared work from the remote |
 
@@ -64,11 +67,21 @@ When two agents change the same code, the one that has read more of the files ar
 
 A decision counts once one other active teammate has agreed. A no only counts for the person who said it. To ask only some of them, use `doom remember --with NAME` in a terminal. From then on Claude gets it when your request matches it or Claude opens a file it names, and so do agents settling a clash about it. Claude can propose one, but only a person can agree. Decisions are shared through the project's remote, so anyone who can read it can read them. They belong to one project.
 
+There are three kinds of memory:
+
+- **Only you:** notes kept in `~/.doominator` on your computer and used in all your projects. Doominator never sends them to teammates. Claude is told not to repeat them to teammates or put them in shared files, but it does read them, so don't store secrets there.
+- **This project:** decisions shared through the project's Git remote.
+- **Every project:** decisions shared through one separate Git repository that you connect. Use a private one that your whole team can reach. Anyone who can read it sees the decisions and your name. No code goes there.
+
 For each request, doominator also looks through the skills installed on your computer and names up to two that seem to fit. It works without joining a team, uses no model to choose, and says nothing when it isn't fairly sure. Your list of skills is never shared.
 
 ## See all your agents on one page
 
 Run `doom ui`. A page opens in your browser with every Claude Code session that has this plugin, those waiting for you first. You can read each conversation, send a message, stop a turn, and allow or refuse a permission. The terminal keeps working too: whichever you answer first counts.
+
+**New agent** starts a Claude Code session without a terminal: pick a project and type a task. It lists only folders you have told Claude Code you trust, and it runs with your usual settings and limits. **Close agent** ends one you started this way. Closing the page doesn't.
+
+**Memory** holds your own notes and the team's decisions. Anything waiting for your yes is blue.
 
 **Team** shows, for each project you joined, what everyone's agents are working on, which code they are changing, and whether it clashes with yours. You can edit or hide your own line there. It also counts the turns doominator started and the tokens they used.
 

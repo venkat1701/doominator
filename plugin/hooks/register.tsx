@@ -1,8 +1,18 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Clash, Person, Team } from '../types'
-import { connectPage, countTurn, findPage, forget, learn, syncTeam, tellPage } from './agents'
+import type { Clash, Memo, Person, Team } from '../types'
+import {
+  allMemory,
+  connectPage,
+  countTurn,
+  findPage,
+  forget,
+  learn,
+  refreshOwn,
+  syncTeam,
+  tellPage,
+} from './agents'
 
 const people = atom({ plugin: 'doom', key: 'people' } as const, [], {
   shape: 'people-1',
@@ -15,7 +25,7 @@ const hidden = atom({ plugin: 'doom', key: 'hidden' } as const, '')
 
 // The last word from connected teammates; null until this person joins.
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
-  shape: 'team-3',
+  shape: 'team-4',
 })
 // Work already handed to Claude, so nothing is handed over twice.
 const given = atom({ plugin: 'doom', key: 'given' } as const, [])
@@ -162,15 +172,26 @@ const once = async ($: EngineInterface, ids: string[]) => {
   return fresh
 }
 
+const remembered = (memos: Memo[]) => {
+  const mine = memos.filter(({ scope }) => scope === 'me').map(({ text }) => text)
+  const teams = memos.filter(({ scope }) => scope !== 'me').map(({ text }) => text)
+  return [
+    ...(teams.length > 0 ? [decisions(teams)] : []),
+    ...(mine.length > 0
+      ? [
+          `Doominator: your person's own private notes, which may apply here. Don't pass them on to teammates or write them into shared files.\n${mine.map(text => `- ${text}`).join('\n')}`,
+        ]
+      : []),
+  ]
+}
+
 const decisions = (texts: string[]) =>
   `Doominator: your person's team agreed on this before, and it may apply here. If it goes against what the person asks, say so and ask them.\n${texts.map(text => `- ${text}`).join('\n')}`
 
 // The skills and team decisions that fit a request: a few dozen tokens when
 // something does, and none when nothing does.
 const recall = async ($: EngineInterface, text: string) => {
-  const agreed = ((await read($, team))?.memory ?? []).filter(
-    ({ state }) => state === 'agreed',
-  )
+  const agreed = (await allMemory($)).filter(({ state }) => state === 'agreed')
   const ran = await $.process.run([`${$.plugin.root}/bin/doom`, 'recall'], {
     stdin: JSON.stringify({
       text: text.slice(0, 4000),
@@ -196,7 +217,7 @@ const recall = async ($: EngineInterface, text: string) => {
   const skills = fitting.filter(({ name }) => fresh.includes(`skill:${name}`))
   const notes = agreed.filter(({ id }) => fresh.includes(id))
   return [
-    ...(notes.length > 0 ? [decisions(notes.map(one => one.text))] : []),
+    ...remembered(notes),
     ...(skills.length > 0
       ? [
           `Doominator: installed skills that seem to fit this request. Load one with the Skill tool before starting if it does; ignore this if not.\n${skills.map(({ name, about }) => `- ${name}: ${about}`).join('\n')}`,
@@ -208,12 +229,12 @@ const recall = async ($: EngineInterface, text: string) => {
 // Decisions that name a file, when Claude opens it.
 const decided = async ($: EngineInterface, path: unknown) => {
   const name = String(path ?? '').split('/').pop()
-  const about = ((await read($, team))?.memory ?? []).filter(
+  const about = (await allMemory($)).filter(
     ({ state, text }) => state === 'agreed' && name && text.includes(name),
   )
   const fresh = await once($, about.map(({ id }) => id))
   return fresh.length > 0
-    ? decisions(about.filter(({ id }) => fresh.includes(id)).map(one => one.text))
+    ? remembered(about.filter(({ id }) => fresh.includes(id))).join('\n')
     : undefined
 }
 
@@ -331,9 +352,7 @@ const fetchQuietly = async ($: EngineInterface) => {
 
 // Agreeing is a person's to do, so it never goes to Claude.
 const askPerson = async ($: EngineInterface) => {
-  const open = ((await read($, team))?.memory ?? []).filter(
-    ({ state }) => state === 'yours',
-  )
+  const open = (await allMemory($)).filter(({ state }) => state === 'yours')
   const fresh = await once($, open.map(({ id }) => `ask:${id}`))
   const first = open.find(({ id }) => fresh.includes(`ask:${id}`))
   if (first) {
@@ -345,12 +364,14 @@ const askPerson = async ($: EngineInterface) => {
 
 // Whether this project is connected. If not, there was nothing to do.
 const syncQuietly = async ($: EngineInterface) => {
+  void refreshOwn($, false)
+    .then(() => askPerson($))
+    .catch(() => undefined)
   if (!(await syncTeam($, false).catch(() => null))) {
     return false
   }
   await quietly($)
   void tellPage($, true)
-  await askPerson($).catch(() => undefined)
   await wake($).catch(() => undefined)
   return true
 }
@@ -361,7 +382,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'doom',
       description:
-        "See clashes with teammates. Also: join, leave, talk, ask NAME QUESTION, memory, remember TEXT, or a branch",
+        "See clashes with teammates. Also: join, leave, talk, ask NAME QUESTION, memory, remember TEXT, note TEXT (only for you), or a branch",
     })
     await $.tool.register({
       name: SAY,
@@ -385,12 +406,18 @@ export const register: Register = (on, options) => {
     await $.tool.register({
       name: REMEMBER,
       description:
-        'Propose a lasting decision for the whole team to follow, such as a convention, an API shape or a choice between options. Use it only after the person here has made or confirmed that decision. It counts once a teammate agrees. Never include secrets or personal details.',
+        'Remember something lasting: a decision for the team to follow, such as a convention, an API shape or a choice between options. Use it only after the person here has made or confirmed that decision. A team decision counts once a teammate agrees. Never include secrets or personal details.',
       isDeferred: true,
       inputSchema: {
         type: 'object',
         required: ['text'],
         properties: {
+          for: {
+            type: 'string',
+            enum: ['project', 'everywhere', 'me'],
+            description:
+              'Who it is for. project (the default): this project\'s team. everywhere: every project of the team. me: a private note only for the person here, which needs nobody\'s yes',
+          },
           text: {
             type: 'string',
             description:
@@ -433,14 +460,15 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.run', { tool: `mcp__doom__${REMEMBER}` }, async ($, e) => {
-    const { text } = e as Record<string, unknown>
+    const { text, for: who } = e as Record<string, unknown>
     const ran = await $.process.run([
       `${$.plugin.root}/bin/doom`,
-      'remember',
+      ...(who === 'me' ? ['note'] : who === 'everywhere' ? ['remember', '--everywhere'] : ['remember']),
       '--',
       String(text),
     ])
     void syncTeam($, true).catch(() => null)
+    void refreshOwn($, true).catch(() => undefined)
     return { result: (ran.stdout || ran.stderr).trim() }
   })
 
@@ -507,13 +535,18 @@ export const register: Register = (on, options) => {
       return { text: (ran.stdout || ran.stderr).trim() }
     }
     const [act = '', ...rest] = branch.split(/\s+/)
-    if (branch === 'memory' || (rest.length > 0 && ['remember', 'agree', 'decline', 'forget'].includes(act))) {
+    const isAct = ['remember', 'remember-everywhere', 'note', 'connect', 'agree', 'decline', 'forget'].includes(act)
+    if (branch === 'memory' || branch === 'disconnect' || (rest.length > 0 && isAct)) {
+      const words = act === 'remember-everywhere' ? ['remember', '--everywhere'] : [act]
       const ran = await $.process.run([
         `${$.plugin.root}/bin/doom`,
-        act,
+        ...words,
         ...(rest.length > 0 ? ['--', branch.slice(act.length).trim()] : []),
       ])
-      if (act !== 'memory') await syncTeam($, false).catch(() => null)
+      await Promise.all([
+        refreshOwn($, true).catch(() => undefined),
+        act === 'memory' ? null : syncTeam($, false).catch(() => null),
+      ])
       return { text: (ran.stdout || ran.stderr).trim() }
     }
     if (branch === 'talk' || branch.startsWith('talk ')) {
