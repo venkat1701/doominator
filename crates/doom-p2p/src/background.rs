@@ -18,7 +18,9 @@ const GOODBYE: Duration = Duration::from_secs(10);
 impl Folder {
     fn lock(&self) -> Res<File> {
         let path = self.path().join("running");
-        Ok(File::options().create(true).append(true).open(path)?)
+        // Windows can't lock a file that was opened only to add to it.
+        let mut how = File::options();
+        Ok(how.read(true).append(true).create(true).open(path)?)
     }
 
     pub fn is_running(&self) -> bool {
@@ -88,8 +90,9 @@ fn spawn(program: &Path, dir: &Path) -> Res<()> {
 pub fn serve(dir: &Path) -> Res<()> {
     let folder = Folder::at(dir).ok_or("this project is not linked directly")?;
     let lock = folder.lock()?;
-    if lock.try_lock().is_err() {
-        return Ok(());
+    match lock.try_lock() {
+        Err(TryLockError::WouldBlock) => return Ok(()),
+        tried => tried?,
     }
     let program = std::env::current_exe()?;
     let made = move || program.metadata().and_then(|about| about.modified()).ok();
@@ -157,6 +160,17 @@ fn pass(from: &mut impl Read, to: &mut impl Write) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_link_runs_at_a_time() {
+        let place = tempfile::tempdir().unwrap();
+        std::fs::create_dir(place.path().join("box")).unwrap();
+        let folder = Folder::at(place.path()).unwrap();
+        assert!(!folder.is_running());
+        let lock = folder.lock().unwrap();
+        lock.try_lock().unwrap();
+        assert!(folder.is_running());
+    }
 
     #[test]
     fn a_folder_goes_even_while_its_link_still_writes() {

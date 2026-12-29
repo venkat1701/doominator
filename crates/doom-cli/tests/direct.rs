@@ -219,7 +219,8 @@ fn a_wrong_link_or_another_project_gets_nowhere() {
     let mut wrong = link.clone();
     let digit = if &link[host..=host] == "0" { "1" } else { "0" };
     wrong.replace_range(host..=host, digit);
-    assert!(refused(&other, &["join", &wrong]).contains("ask for a new one"));
+    let said = refused(&other, &["join", &wrong, "--name", "Arjun"]);
+    assert!(said.contains("ask for a new one"), "{said}");
 
     let stranger = place.all.path().join("stranger");
     std::fs::create_dir(&stranger).unwrap();
