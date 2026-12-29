@@ -213,6 +213,7 @@ fn a_wrong_link_or_another_project_gets_nowhere() {
     let (maya, link) = place.host("Maya");
     let other = place.copy("Arjun");
     assert!(refused(&other, &["join", &link[..60]]).contains("whole"));
+    assert!(refused(&other, &["join"]).contains("doom invite"));
     // The last characters of a link are the relay; the secret comes before.
     let host = "doom1-".len() + 64;
     let mut wrong = link.clone();

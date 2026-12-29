@@ -70,7 +70,6 @@ enum Task {
     /// changed files are never shared.
     Join {
         /// What `doom invite` printed for them.
-        #[arg(required_unless_present = "through_git")]
         link: Option<String>,
         /// Share through the project's Git remote instead. Anyone who can read
         /// the remote can then see all of this.
@@ -279,7 +278,14 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             name,
             ..
         } => done(direct::join(&link, name)?),
-        Task::Join { name, .. } => done(team::join(name)?),
+        Task::Join {
+            through_git: true,
+            name,
+            ..
+        } => done(team::join(name)?),
+        Task::Join { .. } => Err(direct::refused(
+            "to join a team, add the link a teammate sent you: doom join LINK. To start one: doom invite",
+        )),
         Task::Link { dir } => {
             doom_p2p::serve(&dir).map_err(direct::refused)?;
             done(String::new())
