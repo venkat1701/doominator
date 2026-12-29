@@ -112,7 +112,7 @@ const check = async ($: EngineInterface, branch: string) => {
     '--',
     branch,
   ])
-  return (ran.stdout || ran.stderr).trim()
+  return reply(ran)
 }
 
 const connected = (now: Team | null): Person[] =>
@@ -396,6 +396,10 @@ const syncQuietly = async ($: EngineInterface) => {
   return true
 }
 
+// Claude Code already puts the plugin's name in front of what a command says.
+const reply = (ran: { stdout: string; stderr: string }) =>
+  (ran.stdout || ran.stderr).trim().replace(/^doom: /, '')
+
 export const register: Register = (on, options) => {
   connectPage(on, options)
   on('session.start', async ($, e, next) => {
@@ -486,7 +490,7 @@ export const register: Register = (on, options) => {
       '--',
       String(act),
     ])
-    const said = (ran.stdout || ran.stderr).trim()
+    const said = reply(ran)
     return { result: ran.exitCode === 0 ? said : `Not sent: ${said}` }
   })
 
@@ -526,7 +530,7 @@ export const register: Register = (on, options) => {
     }
     void syncTeam($, true).catch(() => null)
     void refreshOwn($, true).catch(() => undefined)
-    return { result: (ran.stdout || ran.stderr).trim() }
+    return { result: reply(ran) }
   })
 
   // What was given before may be gone from the shortened conversation.
@@ -601,7 +605,7 @@ export const register: Register = (on, options) => {
       const ran = await $.process.run([program($.plugin.root), ...words])
       // The next check starts Claude if needed: a command can't start a turn.
       if (await syncTeam($, false).catch(() => null)) await quietly($)
-      return { text: (ran.stdout || ran.stderr).trim() }
+      return { text: reply(ran) }
     }
     const [act = '', ...rest] = branch.split(/\s+/)
     const isAct = ['remember', 'remember-everywhere', 'note', 'connect', 'agree', 'decline', 'forget'].includes(act)
@@ -616,7 +620,7 @@ export const register: Register = (on, options) => {
         refreshOwn($, true).catch(() => undefined),
         act === 'memory' ? null : syncTeam($, false).catch(() => null),
       ])
-      return { text: (ran.stdout || ran.stderr).trim() }
+      return { text: reply(ran) }
     }
     if (branch === 'talk' || branch.startsWith('talk ')) {
       const who = branch.slice(5).trim()
@@ -625,7 +629,7 @@ export const register: Register = (on, options) => {
         'talk',
         ...(who ? ['--', who] : []),
       ])
-      return { text: (ran.stdout || ran.stderr).trim() }
+      return { text: reply(ran) }
     }
     if (branch.startsWith('ask ')) {
       const rest = branch.slice(4).trim()
@@ -649,7 +653,11 @@ export const register: Register = (on, options) => {
         '--',
         'ask',
       ])
-      return { text: (ran.stdout || ran.stderr).trim() }
+      return { text: reply(ran) }
+    }
+    const inside = await $.process.run(['git', 'rev-parse', '--git-dir'])
+    if (inside.exitCode !== 0) {
+      return { text: 'This folder is not a Git project. Open Claude in the project you share with your team.' }
     }
     const isFresh = await fetchLatest($)
     if (!branch) await syncTeam($, false).catch(() => null)
@@ -669,7 +677,7 @@ export const register: Register = (on, options) => {
     }
     if (found.length + others.length === 0) {
       return {
-        text: `No teammate has a recent unmerged branch here. To check a certain one: /doom their-branch${stale}`,
+        text: `No teammate has a recent unmerged branch here. To check a certain one: /doom their-branch. To connect with teammates: /doom invite${stale}`,
       }
     }
     const loud = found.filter(one => one.state !== 'clear').map(one => one.text)
