@@ -195,6 +195,13 @@ export const step = (tool: string, input: Record<string, unknown>) => {
   }
 }
 
+// In the conversation, a command is named by what Claude said it is for. A
+// permission question still shows the command itself.
+export const told = (tool: string, input: Record<string, unknown>) => {
+  const why = tool === 'Bash' ? firstLine(input.description).trim() : ''
+  return why ? `${why}\n${step(tool, input)}` : step(tool, input)
+}
+
 const inTag = (text: string, tag: string) =>
   text.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1]?.trim()
 
@@ -244,7 +251,7 @@ const items = (messages: readonly SessionMessage[]): Item[] =>
         ...said,
         ...toolUses.map(use => ({
           role: 'step' as const,
-          text: step(use.tool, use.input),
+          text: told(use.tool, use.input),
         })),
       ]
     })

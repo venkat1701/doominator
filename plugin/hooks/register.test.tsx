@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { door, heard, program, step } from './agents'
+import { door, heard, program, step, told } from './agents'
 
 const NOW = 1_800_000_000
 const BAND = {
@@ -656,4 +656,10 @@ test('only what the person typed shows as theirs', () => {
   expect(heard('<local-command-stdout>done</local-command-stdout>')).toEqual([])
   expect(heard('<pasted_content id="a1">\nerror 404\n</pasted_content id="a1">\nwhy?')).toEqual([{ role: 'you', text: 'error 404\n\nwhy?' }])
   expect(heard('Use a < b here')).toEqual([{ role: 'you', text: 'Use a < b here' }])
+})
+
+test('a command shows what it is for, with the command underneath', () => {
+  expect(told('Bash', { command: 'cd /x && cargo test', description: 'Run the tests' })).toBe('Run the tests\nRan cargo test')
+  expect(told('Bash', { command: 'ls' })).toBe('Ran ls')
+  expect(told('Read', { file_path: '/shop/cart.py' })).toBe('Read cart.py')
 })

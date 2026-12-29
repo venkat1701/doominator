@@ -24,7 +24,7 @@ body { margin: 0; height: 100dvh; background: var(--bg); color: var(--body); fon
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: start; transition: background .15s }
 :focus-visible { outline: 2px solid #c9c9d2; outline-offset: 2px }
 section:focus-visible { outline: 0 }
-h1, h2, p { margin: 0; font-size: inherit; font-weight: 400 }
+h1, h2, h3, p { margin: 0; font-size: inherit; font-weight: 400 }
 .name { color: var(--ink); font-weight: 550 }
 .small, .agent p, .agent time, .group, header p, .person p, .person .state, .brand .count { font-size: 13px; color: var(--soft) }
 .cut, .agent b, .agent p, header p, summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -72,24 +72,26 @@ header div { flex: 1 }
 .you.going { opacity: .5 }
 .you.long { max-height: 210px; overflow: hidden; mask-image: linear-gradient(#000 60%, transparent) }
 .row.fold { flex-direction: column; align-items: end; gap: 6px } .row.fold .link { margin: 0 12px 0 0 }
-.said { margin-block: 14px }
-.said p + p, .said p + ul, .said ul + p, .said pre + p { margin-top: 10px }
-.said ul { margin: 6px 0; padding-inline-start: 20px }
-.said li { margin-block: 4px }
+.said { margin-block: 20px }
+.said :where(p, ul, ol, pre, blockquote, .table) { margin: 0 } .said * + :is(p, ul, ol) { margin-top: 14px } .said :is(h2, h3) + * { margin-top: 8px } .said * + :is(pre, blockquote, .table) { margin-top: 16px }
+.said :is(ul, ol) { padding-inline-start: 24px } .said li + li { margin-top: 6px } .said li > :is(ul, ol) { margin-top: 6px }
+.said blockquote { color: var(--soft); padding-inline-start: 20px; background: radial-gradient(circle, #5a5a64 1.6px, transparent 2px) 0 0 / 4px 9px repeat-y }
+.said hr { height: 4px; border: 0; margin: 24px 0; background: radial-gradient(circle, #45454d 1.6px, transparent 2px) 0 0 / 9px 4px repeat-x }
+.said pre { white-space: pre; overflow-wrap: normal }
 .said a { color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--soft) } .said a:hover { text-decoration-color: currentColor }
-.table { overflow: auto; margin: 14px 0; background: var(--raise); border-radius: var(--r); padding: 6px 18px }
+.table { overflow: auto; background: var(--raise); border-radius: var(--r); padding: 6px 18px }
 table { border-collapse: collapse; width: 100% } th { color: var(--soft); font-size: 13px; font-weight: 400 } th, td { text-align: start; vertical-align: top; padding: 9px 22px 9px 0; min-width: 90px } td { border-top: 1px solid var(--lift) }
 .said li::marker { color: var(--soft) }
-.said h2 { color: var(--ink); font-weight: 550; margin-top: 16px }
+.said :is(h2, h3) { color: var(--ink); font-weight: 600; margin: 0 } .said h2 { font-size: 20px; line-height: 1.35 } .said h3 { font-size: 15px } .said * + h2 { margin-top: 28px } .said * + h3 { margin-top: 22px }
 strong { color: var(--ink); font-weight: 550 }
 code { font: 13px var(--mono); color: var(--ink); background: var(--raise); padding: 2px 6px; border-radius: 6px }
 pre { margin: 12px 0; padding: 13px 17px; background: var(--raise); color: var(--ink); border-radius: var(--r); font: 13px/1.6 var(--mono); overflow: auto; white-space: pre-wrap }
-details { margin-block: 8px; color: var(--soft) }
+details { margin-block: 12px; color: var(--soft) }
 summary { display: flex; align-items: center; gap: 12px; cursor: pointer; width: fit-content; max-width: 100%; list-style: none; border-radius: var(--r) }
 summary::-webkit-details-marker { display: none }
 summary:hover, details[open] summary { color: var(--ink) }
 details ul { margin: 4px 0 8px 33px; padding: 0; list-style: none }
-details li { font: 13px/1.75 var(--mono) }
+details li { margin-top: 8px; font-size: 13px } details li span { display: block; color: var(--body) } details li code { background: none; padding: 0; font-size: 12px; color: var(--soft) }
 .live { display: flex; gap: 14px; align-items: center; color: var(--ink); margin-block: 18px }
 
 #mist { position: absolute; z-index: -1; inset: auto 0 0; width: 100%; height: 240px; opacity: 0; transition: opacity 1s }
@@ -298,7 +300,7 @@ const dots = (name, size = 21, key) => {
   if (key) was.set(key, name)
   return n
 }
-const did = text => dots({ Ran: 'run', Read: 'read', Edited: 'edit', Wrote: 'edit', Searched: 'search', Told: 'told', doom: 'told' }[text.split(' ')[0]] ?? 'use')
+const did = text => dots({ Ran: 'run', Read: 'read', Edited: 'edit', Wrote: 'edit', Searched: 'search', Told: 'told', doom: 'told' }[text.split('\n').at(-1).split(' ')[0]] ?? 'use')
 
 // Dither: a dot is drawn where the picture is brighter than an ordered
 // pattern, so any shade comes out as more or fewer dots of one size.
@@ -391,45 +393,64 @@ const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n
 const doing = a => a.ask ? 'Wants to: ' + a.ask.title.replace(/^Ran /, 'run ').replace(/^Edited /, 'edit ').replace(/^Wrote /, 'write ').replace(/^Read /, 'read ').replace(/^Used /, 'use ')
   : a.status === 'waiting' ? 'Waiting for you in its terminal'
   : a.people?.some(p => p.state === 'people') ? 'You and a teammate need to decide'
-  : a.status === 'busy' ? (a.items.at(-1)?.role === 'step' ? a.items.at(-1).text : 'Thinking') : last(a, 'you') ?? 'Ready for work'
+  : a.status === 'busy' ? (a.items.at(-1)?.role === 'step' ? a.items.at(-1).text.split('\n')[0] : 'Thinking') : last(a, 'you') ?? 'Ready for work'
 const ago = at => { const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d' }
 // Redraw a part only when what it shows has changed, so selections and
 // scrolling survive.
 const once = (part, value, draw) => { const now = JSON.stringify(value); if (drawn[part] !== now) { drawn[part] = now; draw() } }
 
 // Claude's words, built as nodes so nothing in them can become markup.
-const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:[^)\s]+\)|https?:\/\/[^\s<>()|]+[^\s<>()|.,:;!?'"])/).map(t => {
+const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|(?<![\w*])\*(?=\S)[^*\n]+(?<=\S)\*(?![\w*])|(?<!\w)_(?=\S)[^_\n]+(?<=\S)_(?!\w)|\[[^\]\n]+\]\(https?:[^)\s]+\)|https?:\/\/[^\s<>()|]+[^\s<>()|.,:;!?'"])/).map(t => {
   const to = t.match(/^(?:\[(.+)\]\()?(https?:[^)\s]+)\)?$/)
   return to ? el('a', { href: to[2], target: '_blank', rel: 'noreferrer', textContent: to[1] ?? to[2] }) :
   t.length > 2 && t[0] === '`' && t.at(-1) === '`' ? el('code', { textContent: t.slice(1, -1) })
-  : t.length > 4 && t.startsWith('**') && t.endsWith('**') ? el('strong', {}, ...inline(t.slice(2, -2))) : t
+  : t.length > 4 && t.startsWith('**') && t.endsWith('**') ? el('strong', {}, ...inline(t.slice(2, -2)))
+  : t.length > 4 && t.startsWith('~~') && t.endsWith('~~') ? el('s', {}, ...inline(t.slice(2, -2)))
+  : /^([*_])\S(.*\S)?\1$/.test(t) && t.length > 2 ? el('em', {}, ...inline(t.slice(1, -1))) : t
 })
 const cells = line => line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replaceAll('\\|', '|'))
 const table = ([head, , ...rows]) => el('div', { className: 'table' }, el('table', {}, el('thead', {}, el('tr', {}, ...cells(head).map(c => el('th', { scope: 'col' }, ...inline(c))))),
   el('tbody', {}, ...rows.map(r => el('tr', {}, ...cells(r).map(c => el('td', {}, ...inline(c))))))))
-const words = text => {
-  const out = el('div', { className: 'said' })
-  text.split(/^```.*$/m).forEach((part, i) => {
-    if (i % 2) return out.append(el('pre', { textContent: part.replace(/^\n|\n$/g, '') }))
-    for (const block of part.split(/\n{2,}/).filter(b => b.trim())) {
-      let list, para
-      const lines = block.split('\n')
-      for (let n = 0; n < lines.length; n++) {
-        const line = lines[n]
-        if (/^\s*\|/.test(line) && /^\s*\|[\s:|-]+$/.test(lines[n + 1] ?? '')) {
-          const from = n; while (/^\s*\|/.test(lines[n + 1] ?? '')) n++
-          list = para = null; out.append(table(lines.slice(from, n + 1))); continue
+const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)/, deep = line => line.match(/^\s*/)[0].length
+const blocks = (lines, out) => {
+  let para = null
+  const add = node => { para = null; out.append(node) }
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n], fence = line.match(/^\s*(`{3,}|~{3,})/), head = line.match(/^\s{0,3}(#{1,6})\s+(.*)/), item = line.match(ITEM)
+    if (fence) {
+      const code = [], by = deep(line)
+      while (++n < lines.length && !lines[n].trim().startsWith(fence[1])) code.push(lines[n].slice(Math.min(by, deep(lines[n]))))
+      add(el('pre', { textContent: code.join('\n'), tabIndex: 0 }))
+    } else if (!line.trim()) para = null
+    else if (/^\s*\|/.test(line) && /^\s*\|[\s:|-]+$/.test(lines[n + 1] ?? '')) {
+      const from = n; while (/^\s*\|/.test(lines[n + 1] ?? '')) n++
+      add(table(lines.slice(from, n + 1)))
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) add(el('hr'))
+    else if (head) add(el(head[1].length < 3 ? 'h2' : 'h3', {}, ...inline(head[2])))
+    else if (/^\s*>/.test(line)) {
+      const said = [line]; while (/^\s*>/.test(lines[n + 1] ?? '')) said.push(lines[++n])
+      add(blocks(said.map(l => l.replace(/^\s*> ?/, '')), el('blockquote')))
+    } else if (item) {
+      // Everything indented under a point belongs to it, blank lines too.
+      const isNumbered = /\d/.test(item[2]), list = el(isNumbered ? 'ol' : 'ul', isNumbered ? { start: parseInt(item[2]) } : {})
+      const next = i => { const m = lines[i]?.match(ITEM); return m && m[1].length <= item[1].length && /\d/.test(m[2]) === isNumbered }
+      for (; next(n); n++) {
+        const m = lines[n].match(ITEM), body = [m[3]], by = m[1].length + m[2].length + 1
+        for (; n + 1 < lines.length; n++) {
+          const l = lines[n + 1], after = l.trim() ? l : lines.slice(n + 2).find(k => k.trim())
+          if (after === undefined || (deep(after) <= m[1].length && (after !== l || !lines[n].trim() || ITEM.test(l) || /^\s*(#|>|\||```|~~~)/.test(l)))) break
+          body.push(l.slice(Math.min(by, deep(l))))
         }
-        const item = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/), head = line.match(/^#+\s+(.*)/)
-        if (item) { para = null; if (!list) out.append(list = el('ul')); list.append(el('li', {}, ...inline(item[1]))) }
-        else if (head) { list = para = null; out.append(el('h2', {}, ...inline(head[1]))) }
-        else if (para) para.append(el('br'), ...inline(line))
-        else if (line.trim()) { list = null; out.append(para = el('p', {}, ...inline(line))) }
+        list.append(blocks(body, el('li')))
+        while (!lines[n + 1]?.trim() && next(n + 2)) n++
       }
-    }
-  })
+      n--; add(list)
+    } else if (para) para.append(el('br'), ...inline(line.trim()))
+    else out.append(para = el('p', {}, ...inline(line.trim())))
+  }
   return out
 }
+const words = text => blocks(text.split('\n'), el('div', { className: 'said' }))
 // A long paste is folded, so it doesn't bury the conversation.
 const unfolded = new Set()
 const typed = text => {
@@ -439,8 +460,9 @@ const typed = text => {
   more.onclick = () => { unfolded.delete(text) || unfolded.add(text); fit() }
   fit(); return el('div', { className: 'row fold' }, said, more)
 }
-const steps = (label, list, key) => {
-  const d = el('details', {}, el('summary', {}, did(label), el('span', { textContent: label })), el('ul', {}, ...list.map(t => el('li', { textContent: t }))))
+const steps = (text, list, key) => {
+  const [label] = text.split('\n'), more = list.length > 1 ? `, and ${list.length - 1} more` : ''
+  const d = el('details', {}, el('summary', {}, did(text), el('span', { textContent: label + more })), el('ul', {}, ...list.map(t => { const [what, how] = t.split('\n'); return el('li', {}, how ? el('span', { textContent: what }) : null, el('code', { textContent: how ?? what })) })))
   d.dataset.key = key; return d
 }
 
@@ -650,7 +672,7 @@ const drawAgent = a => {
       const it = a.items[i]
       if (it.role === 'step') {
         const some = []; while (a.items[i]?.role === 'step') some.push(a.items[i++].text); i--
-        out.push(some.length === 1 ? steps(some[0], some, some[0]) : steps(`${some.at(-1)}, and ${some.length - 1} more`, some, some[0]))
+        out.push(some.length === 1 ? steps(some[0], some, some[0]) : steps(some.at(-1), some, some[0]))
       } else if (it.role === 'you') out.push(typed(it.text))
       else if (it.role === 'doom') out.push(steps('doom told this agent about a teammate', [it.text], it.text.slice(0, 80)))
       else out.push(words(it.text))
