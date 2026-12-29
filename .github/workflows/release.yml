@@ -100,8 +100,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: dist-macOS, path: dist }
       - run: |
-          DOOM_FROM="file://$PWD/dist" sh install.sh
-          zsh -lic 'doom --version'
+          # The installer sets up the shell a person uses. Try both, each in a
+          # new terminal that knows nothing of this one.
+          for shell in zsh bash; do
+            SHELL=/bin/$shell PATH=/usr/bin:/bin:/usr/sbin:/sbin DOOM_FROM="file://$PWD/dist" sh install.sh
+            env -i HOME="$HOME" USER="$USER" TERM=dumb PATH=/usr/bin:/bin "/bin/$shell" -lic 'doom --version'
+          done
           # An Intel Mac cannot run the Apple silicon program, only check that
           # it is one and is signed. Apple silicon refuses unsigned programs.
           mkdir arm && tar -xzf dist/doom-aarch64-apple-darwin.tar.gz -C arm
