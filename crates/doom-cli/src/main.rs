@@ -2,6 +2,7 @@
 
 mod git;
 mod team;
+mod ui;
 
 use clap::{Parser, Subcommand};
 use doom_map::{Change, Clash, Effect, Level, changes, clashes};
@@ -72,6 +73,15 @@ enum Task {
     /// Mark an answer as heard. Used by the plugin.
     #[command(hide = true)]
     Seen { id: String },
+    /// Open a page in your browser to see and direct all your agents.
+    ///
+    /// It is served to this computer alone. Close it with Ctrl+C; your agents
+    /// carry on.
+    Ui {
+        /// Print the address instead of opening a browser.
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Run a command, such as your tests, on your work merged with a teammate's.
     Try {
         /// Whose work: a name from `doom sync`.
@@ -113,6 +123,7 @@ fn run(task: Task) -> Result<ExitCode, Error> {
         } => done(team::say(act, &to, &text, i_write)?),
         Task::Talk { with } => done(team::talk(with.as_deref())?),
         Task::Seen { id } => done(team::seen(&id)?),
+        Task::Ui { no_open } => ui::serve(no_open),
         Task::Try { with, command } => team::attempt(&with, &command),
     }
 }

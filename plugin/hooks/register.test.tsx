@@ -343,3 +343,46 @@ test('messages to teammates need no approval, but only once joined', async ($, o
   const other = { tool: 'Bash', command: 'doom try Arjun -- make' }
   expect((await $.tool.check(other as any)).decision).toBe('ask')
 })
+
+// Stands in for the page that `doom ui` serves.
+const page = (on: any, answers: Record<string, any[]>) => {
+  const got: { path: string; body: any }[] = []
+  on('env.get', () => ({ value: '/home/maya' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: '/code/shop' }))
+  on('session.messages', () => ({
+    value: [
+      { role: 'user', text: 'add a check', toolUses: [] },
+      {
+        role: 'assistant',
+        text: 'Done.',
+        toolUses: [{ tool_use_id: 't', tool: 'Edit', input: { file_path: '/code/shop/a.ts' } }],
+      },
+    ],
+  }))
+  on('http.fetch', (_: any, e: any) => {
+    const path = e.url.replace('http://doom', '')
+    got.push({ path, body: JSON.parse(e.init?.body ?? e.body) })
+    const next = path === '/report' ? {} : answers[path]?.shift()
+    return next
+      ? { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(next) } }
+      : { deny: 'the page has closed' }
+  })
+  return got
+}
+
+test('the page sees what an agent is doing and can give it work', async ($, on) => {
+  const asked: string[] = []
+  machine(on, [], [], asked)
+  const got = page(on, { '/orders': [{ orders: [{ kind: 'send', text: 'add a test' }] }] })
+  await start($)
+  await settled(() => asked.length > 0)
+  expect(asked).toEqual(['add a test'])
+  const report = got.find(({ path }) => path === '/report')?.body
+  expect(report.project).toBe('shop')
+  expect(report.items).toEqual([
+    { role: 'you', text: 'add a check' },
+    { role: 'claude', text: 'Done.' },
+    { role: 'step', text: 'Edited a.ts' },
+  ])
+})
