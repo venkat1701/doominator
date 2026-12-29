@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { door, program, step } from './agents'
+import { door, heard, program, step } from './agents'
 
 const NOW = 1_800_000_000
 const BAND = {
@@ -642,4 +642,18 @@ test('finds its program and the page on every system', async () => {
   expect(program('C:\\Users\\maya\\doom')).toBe('C:\\Users\\maya\\doom/bin/doom.exe')
   expect(door('http://127.0.0.1:4666/#abc\n')).toEqual({ url: 'http://127.0.0.1:4666', secret: 'abc' })
   expect(step('Read', { file_path: 'C:\\shop\\cart.py' })).toBe('Read cart.py')
+})
+
+test('only what the person typed shows as theirs', () => {
+  const notice =
+    '[SYSTEM NOTIFICATION - NOT USER INPUT]\nNot a message.\n\n<task-notification>\n<task-id>b1</task-id>\n<summary>Background command "Run the tests" completed</summary>\n</task-notification>'
+  expect(heard(notice)).toEqual([{ role: 'step', text: 'Background command "Run the tests" completed' }])
+  expect(heard(`${notice}\n\nand then?`).at(-1)).toEqual({ role: 'you', text: 'and then?' })
+  expect(heard('This session is being continued from a previous conversation that ran out.\nSummary: ...')).toEqual([
+    { role: 'step', text: 'Summed up the conversation so far' },
+  ])
+  expect(heard('<command-name>/doom</command-name>\n<command-args>invite</command-args>')).toEqual([{ role: 'you', text: '/doom invite' }])
+  expect(heard('<local-command-stdout>done</local-command-stdout>')).toEqual([])
+  expect(heard('<pasted_content id="a1">\nerror 404\n</pasted_content id="a1">\nwhy?')).toEqual([{ role: 'you', text: 'error 404\n\nwhy?' }])
+  expect(heard('Use a < b here')).toEqual([{ role: 'you', text: 'Use a < b here' }])
 })
