@@ -44,8 +44,7 @@ pub fn first_line(typed: &str) -> Option<String> {
     let mut out = String::new();
     for word in line.split_whitespace() {
         let word: String = word.chars().filter(|c| !c.is_control()).collect();
-        let is_address = word.split_once('@').is_some_and(|(_, at)| at.contains('.'));
-        let word = if is_address { "(email)" } else { &word };
+        let word = if is_address(&word) { "(email)" } else { &word };
         if out.chars().count() + word.chars().count() + 1 > MOST {
             out.push('…');
             break;
@@ -56,6 +55,10 @@ pub fn first_line(typed: &str) -> Option<String> {
         out.push_str(word);
     }
     Some(out)
+}
+
+pub fn is_address(word: &str) -> bool {
+    word.split_once('@').is_some_and(|(_, at)| at.contains('.'))
 }
 
 /// Guesses on the careful side: a task wrongly held back costs little.

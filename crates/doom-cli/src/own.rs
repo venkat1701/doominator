@@ -15,6 +15,9 @@ use std::time::Duration;
 
 const LOOK_EVERY: Duration = Duration::from_secs(300);
 const EVERYWHERE: &str = "doominator 2026-12 decisions for every project v1";
+/// Marks in a note's file, on the lines after its text.
+const FITS: &str = "when it fits";
+const NOTICED: &str = "noticed by Claude";
 const NOT_CONNECTED: &str =
     "connect first, with a Git repository your whole team can reach: doom connect ADDRESS";
 
@@ -45,14 +48,55 @@ pub fn folder() -> Result<PathBuf, Error> {
     Ok(dir)
 }
 
+/// How a private note is kept.
+#[derive(Default)]
+pub struct Keep<'a> {
+    /// Give it only when it fits a request, not in every conversation.
+    pub fits: bool,
+    /// Claude saved it by itself, so more is refused.
+    pub noticed: bool,
+    /// The id of an older note this one takes the place of.
+    pub replaces: Option<&'a str>,
+}
+
 /// Keep something only this person's Claude gets. One file each, so two
 /// sessions can write at the same moment.
-pub fn note(text: &str) -> Result<String, Error> {
+pub fn note(text: &str, keep: &Keep) -> Result<String, Error> {
     let text = memo_text(text)?;
+    let old = match keep.replaces.map(place) {
+        None => None,
+        Some(Place::Me(id)) if is_id(id) => Some(id),
+        Some(_) => return Err(Error::Refused("there is no such note".into())),
+    };
+    if keep.noticed {
+        if text.split_whitespace().any(crate::doing::is_address) {
+            return Err(Error::Refused(
+                "that holds someone's address, so it was not saved".into(),
+            ));
+        }
+        let is_old = |id: &str| id.strip_prefix("me-") == old;
+        let same = |m: &&Memo| !is_old(&m.id) && crate::recall::alike(&m.text, &text);
+        if let Some(have) = notes()?.iter().find(same) {
+            return Err(Error::Refused(format!(
+                "there is one like it already, {}: {}. If yours is newer, save it again and replace that one",
+                have.id, have.text
+            )));
+        }
+    }
     let dir = folder()?.join("notes");
     std::fs::create_dir_all(&dir)?;
     let id = &blake3::hash(text.as_bytes()).to_hex()[..8];
-    crate::cache::save(&dir.join(id), text.as_bytes())?;
+    let mut file = text;
+    for (is_so, mark) in [(keep.fits, FITS), (keep.noticed, NOTICED)] {
+        if is_so {
+            file = file + "\n" + mark;
+        }
+    }
+    crate::cache::save(&dir.join(id), file.as_bytes())?;
+    if let Some(old) = old.filter(|old| *old != id) {
+        // Another session may have dropped it already.
+        let _ = std::fs::remove_file(dir.join(old));
+    }
     Ok("Noted, only for you.\n".into())
 }
 
@@ -70,14 +114,21 @@ fn notes() -> Result<Vec<Memo>, Error> {
         })
         .collect();
     found.sort();
-    let memo = |(_, id, text)| Memo {
-        id: format!("me-{id}"),
-        scope: "me",
-        text,
-        who: String::new(),
-        state: "agreed",
-        waiting: vec![],
-        forget: false,
+    let memo = |(_, id, file): (_, String, String)| {
+        let mut lines = file.lines();
+        let text = lines.next().unwrap_or_default().to_owned();
+        let marks: Vec<&str> = lines.collect();
+        Memo {
+            id: format!("me-{id}"),
+            scope: "me",
+            text,
+            who: String::new(),
+            state: "agreed",
+            waiting: vec![],
+            forget: false,
+            always: !marks.contains(&FITS),
+            noticed: marks.contains(&NOTICED),
+        }
     };
     Ok(found.into_iter().map(memo).collect())
 }

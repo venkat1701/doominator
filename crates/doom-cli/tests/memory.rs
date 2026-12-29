@@ -103,3 +103,43 @@ fn a_decision_for_every_project_reaches_people_who_share_no_project() {
     assert!(doom(&arjun, &off, &["disconnect"]).0);
     assert!(all(&arjun, &off).is_empty());
 }
+
+#[test]
+fn what_claude_notices_is_kept_once_and_can_be_replaced() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let doom = |args: &[&str]| doom(home.path(), dir.path(), args);
+    let notice = |text: &str| doom(&["note", "--noticed", "--when-it-fits", "--", text]);
+    assert!(notice("Refund amounts are stored in cents").0);
+    let found = all(home.path(), dir.path());
+    assert_eq!(
+        (&found[0]["noticed"], &found[0]["always"]),
+        (&true.into(), &false.into())
+    );
+    let id = found[0]["id"].as_str().unwrap();
+
+    // Nearly the same again: Claude is shown what is there already.
+    let (ok, said) = notice("The refund amount is stored in whole cents");
+    assert!(!ok && said.contains(id), "{said}");
+    assert!(
+        notice("Release notes go out on Fridays").0,
+        "a different note is fine"
+    );
+    let newer = "Refund amounts are stored in euros";
+    assert!(doom(&["note", "--noticed", "--replaces", id, "--", newer]).0);
+    let texts: Vec<Value> = all(home.path(), dir.path())
+        .iter()
+        .map(|m| m["text"].clone())
+        .collect();
+    assert_eq!(texts, ["Release notes go out on Fridays", newer]);
+
+    // A person may write down an address for themselves. Claude may not.
+    assert!(!notice("Ask pat@example.com about refunds").0);
+    assert!(doom(&["note", "Ask pat@example.com about refunds"]).0);
+    let typed = all(home.path(), dir.path()).pop().unwrap();
+    assert_eq!(
+        (&typed["noticed"], &typed["always"]),
+        (&false.into(), &true.into())
+    );
+    assert!(!doom(&["note", "--replaces", "me-../../x", "--", "anything"]).0);
+}

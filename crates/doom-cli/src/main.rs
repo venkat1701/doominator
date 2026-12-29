@@ -73,7 +73,18 @@ enum Task {
     },
     /// Keep something for yourself. Only your own Claude gets it, in every
     /// project, and it never leaves this computer except as part of your chats.
-    Note { text: String },
+    Note {
+        text: String,
+        /// Give it to Claude only when it fits a request, not every time.
+        #[arg(long)]
+        when_it_fits: bool,
+        /// For Claude, when it saves something without being asked.
+        #[arg(long)]
+        noticed: bool,
+        /// The note this one takes the place of.
+        #[arg(long)]
+        replaces: Option<String>,
+    },
     /// Keep decisions for every project in a Git repository your team can reach.
     ///
     /// Use a private one made for this. Your name and the decisions become
@@ -199,7 +210,20 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             with,
             everywhere,
         } => done(own::remember(&text, &with, everywhere)?),
-        Task::Note { text } => done(own::note(&text)?),
+        Task::Note {
+            text,
+            when_it_fits: fits,
+            noticed,
+            replaces,
+        } => {
+            let replaces = replaces.as_deref();
+            let keep = own::Keep {
+                fits,
+                noticed,
+                replaces,
+            };
+            done(own::note(&text, &keep)?)
+        }
         Task::Connect { address, name } => done(own::connect(&address, name)?),
         Task::Disconnect => done(own::disconnect()?),
         Task::Memory { json: true, local } => done(own::list(local)?),

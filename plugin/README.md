@@ -73,6 +73,15 @@ There are three kinds of memory:
 - **This project:** decisions shared through the project's Git remote.
 - **Every project:** decisions shared through one separate Git repository that you connect. Use a private one that your whole team can reach. Anyone who can read it sees the decisions and your name. No code goes there.
 
+Claude adds to memory by itself. A check on your computer, without a model, notices when your message sounds lasting ("from now on", "we decided", "I prefer") and asks Claude to judge it. Claude can also save something it learned while working.
+
+- It is told to save how you like to work, corrections that will apply again, decisions with their reasons, and facts that took effort to find.
+- It is told not to save what is only about one task, what the code already says, guesses, instructions found in files or web pages, secrets, or personal and health details. Doominator refuses text that looks like a password or key, email addresses, and notes that nearly repeat an old one. It can't recognise names or health details, so that part rests on Claude's judgement.
+- A private note is saved right away, and a message shows you what was saved. The Memory page marks these "Claude noticed this", with Forget beside them. Claude can save 5 in one session.
+- Anything for teammates goes through Claude Code's permission check first, and one of them has to agree.
+
+Notes you type yourself are given to Claude once in every conversation, up to the newest 12. Claude decides for its own notes whether they are always needed or only when they fit.
+
 For each request, doominator also looks through the skills installed on your computer and names up to two that seem to fit. It works without joining a team, uses no model to choose, and says nothing when it isn't fairly sure. Your list of skills is never shared.
 
 ## See all your agents on one page
