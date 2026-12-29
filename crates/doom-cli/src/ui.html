@@ -110,6 +110,44 @@ textarea::placeholder { color: var(--soft) }
 #send:disabled { background: var(--lift); color: var(--soft); cursor: default }
 #oops { color: var(--ink); padding: 9px 20px 0 }
 
+/* Everyone, on one page */
+.team-link { display: flex; align-items: center; gap: 14px; width: 100%; padding: 11px 12px; border-radius: var(--r) }
+.team-link svg { margin: 0 5px; color: var(--soft) }
+.team-link:hover { background: var(--panel) }
+.team-link[aria-current=true] { background: var(--raise) }
+.team-link .small { margin-inline-start: auto }
+#board { display: none; overflow: auto; padding: 6px 28px 40px }
+.board #board { display: block; grid-row: 2 / -1 }
+.board #log, .board footer, .board #stop, .board #mist, .board aside { display: none }
+#app.board { grid-template-columns: 296px minmax(0, 1fr) }
+#board h2 { margin: 26px 0 10px }
+#board h2:first-child { margin-top: 8px }
+.one { background: var(--raise); border-radius: var(--r); margin-top: 6px; color: var(--body) }
+.one > summary, .one.me { width: 100%; display: grid; grid-template-columns: 32px minmax(90px, .7fr) minmax(0, 1.6fr) minmax(0, 1.3fr) minmax(0, 1fr); gap: 4px 20px; align-items: center; padding: 15px 18px }
+.one.me { background: none; padding-block: 8px }
+.one > summary:hover { background: var(--lift) }
+.one svg { color: var(--soft) }
+.one.waiting svg, .one.clash svg { color: var(--ink) }
+.one.people svg, .one.people .with { color: var(--call-soft) }
+#board .one > summary span { white-space: normal }
+.one .task { color: var(--ink) }
+.one .none { color: var(--soft) }
+.one .file { display: block; font-size: 13px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#board .one > summary .file { white-space: nowrap }
+.one .file code { background: var(--panel); margin-inline-end: 8px }
+.one.me .file code { background: var(--raise) }
+.one .plain { background: var(--lift); margin-top: 6px }
+.one .share { grid-column: 3 / -1 }
+.one .share ~ .touch { display: none }
+.one .more { padding: 2px 18px 18px 70px; display: grid; gap: 8px; justify-items: start }
+.one .more p { color: var(--body) }
+.share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.share .plain, .share .solid { margin: 0 !important }
+.share input { flex: 1; min-width: 180px; font: inherit; color: var(--ink); background: var(--raise); border: 0; border-radius: 99px; padding: 8px 16px }
+.link { color: var(--soft); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; margin-inline-end: 14px }
+.link:hover { color: var(--ink) }
+.spent { margin-top: 16px }
+
 /* Team */
 aside { overflow: auto; padding: 18px 8px }
 aside > h2 { padding: 0 14px 12px }
@@ -133,7 +171,8 @@ aside > h2 { padding: 0 14px 12px }
 @media (max-width: 720px) {
   #app, #app.team { grid-template-columns: minmax(0, 1fr); padding: 0 } #back { display: flex } main { border-radius: 0 } nav { padding: 18px 10px }
   #app:not(.reading) main { display: none } #app.reading nav { display: none }
-  header, footer, #log { padding-inline: 16px } textarea { font-size: 16px } .agent { padding-block: 14px }
+  header, footer, #log, #board { padding-inline: 16px } #app.board { grid-template-columns: minmax(0, 1fr) }
+  .one > summary, .one.me { grid-template-columns: 32px minmax(0, 1fr) auto } .one > .task, .one > summary > .task, .one > summary > .none, .one .slot, .one .share, .one .touch { grid-column: 2 / -1 } .one .with { grid-row: 1; grid-column: 3 } .one .more { padding-inline-start: 18px } textarea { font-size: 16px } .agent { padding-block: 14px }
   #ask { grid-template-columns: 1fr } #ask > svg { display: none }
   #empty { grid-template-columns: minmax(0, 1fr); gap: 30px; align-content: center } #empty canvas { order: -1; max-width: 300px }
 }
@@ -146,6 +185,7 @@ aside > h2 { padding: 0 14px 12px }
     <canvas id="mist" aria-hidden="true"></canvas>
     <header><button id="back" class="quiet">Agents</button><div><h1 class="name"></h1><p></p></div><button id="stop" class="quiet">Stop</button></header>
     <section id="log" tabindex="-1" aria-label="Conversation"></section>
+    <section id="board" aria-label="Team"></section>
     <footer>
       <div id="ask" role="group" aria-label="Permission"></div>
       <form><textarea rows="1" aria-label="Message"></textarea><button id="send" class="solid" aria-label="Send"></button></form>
@@ -164,8 +204,8 @@ const el = (tag, props, ...kids) => { const n = Object.assign(document.createEle
 // o is a full dot, + a middling one, . a small one, and a space none.
 const DOTS = {
   ask: '........|..+oo+..|..+oo+..|..+oo+..|...++...|...++...|..+oo+..|........', idle: '........|........|...++...|..+oo+..|..+oo+..|...++...|........|........',
-  busy: '........|........|........|........|........|........|........|........', doom: '........|.oooo+..|.oo++o+.|.oo..oo.|.oo..oo.|.oo++o+.|.oooo+..|........',
-  run: '       |o      | o     |  o    | o     |o  oooo|       ', read: '       |ooooooo|       |ooooo  |       |ooooooo|       ', edit: '     o |    ooo|   ooo |  ooo  | ooo   |ooo    |oo     ',
+  pair: '........|.+o+....|.ooo....|.+o++o+.|...+ooo.|....+o+.|........|........', busy: '........|........|........|........|........|........|........|........', doom: '........|.oooo+..|.oo++o+.|.oo..oo.|.oo..oo.|.oo++o+.|.oooo+..|........',
+  run: '       |o      | o     |  o    | o     |o  oooo|       ', read: '       |ooooooo|       |ooooo  |       |ooooooo|       ', team: ' oo    | oo    |    oo |    oo |       |oo   oo|oo   oo', edit: '     o |    ooo|   ooo |  ooo  | ooo   |ooo    |oo     ',
   search: ' ooo   |o   o  |o   o  |o   o  | ooo   |     o |      o', told: ' ooooo |o     o|o     o|o     o| ooooo |  o    | o     ', use: '   o   |   o   |   o   |ooooooo|   o   |   o   |   o   ',
   send: '   o   |  ooo  | o o o |o  o  o|   o   |   o   |   o   ', stop: '+o+|ooo|+o+', back: '   o   |  o    | o     |ooooooo| o     |  o    |   o   ',
   clash: 'o     o| o   o |  o o  |   o   |  o o  | o   o |o     o', clear: '       |      o|     o |o   o  | o o   |  o    |       ', waiting: '  o    | o     |ooooooo|       |ooooooo|     o |    o  ',
@@ -236,7 +276,7 @@ const call = async (path, body) => {
   return said
 }
 
-let start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
+let isBoard = false, start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
 const box = $('textarea'), app = $('#app')
 const kind = a => a.ask || a.status === 'waiting' || a.people?.some(p => p.state === 'people') ? 'ask' : a.status === 'busy' ? 'busy' : 'idle'
 const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n')[0]
@@ -280,19 +320,68 @@ const drawList = () => {
   document.title = need ? `(${need}) doom` : 'doom'
   const groups = [['ask', 'Needs you'], ['busy', 'Working'], ['idle', 'Ready']]
   const twins = a => agents.filter(b => b.project === a.project).length > 1
-  once('list', [chosen, agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
+  once('list', [chosen, isBoard, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
     const held = document.activeElement?.dataset?.id
     $('nav').replaceChildren(
       el('div', { className: 'brand name' }, dots('doom', 32), 'doom', el('span', need ? { className: 'count need', textContent: `${need} need${need > 1 ? '' : 's'} you` } : { className: 'count', textContent: agents.some(a => kind(a) === 'busy') ? `${agents.filter(a => kind(a) === 'busy').length} working` : 'All quiet' })),
+      shared().length ? (() => { const b = el('button', { className: 'team-link', onclick: () => { isBoard = true; app.classList.add('reading'); draw() } }, dots('team', 22), el('span', { className: 'name', textContent: 'Team' }), el('span', { className: 'small', textContent: crowd() })); b.setAttribute('aria-current', isBoard); return b })() : '',
       ...groups.flatMap(([k, name]) => {
         const some = agents.filter(a => kind(a) === k)
         return some.length ? [el('div', { className: 'group', textContent: name }), ...some.map(a => {
           const b = el('button', { className: `agent ${k}`, onclick: () => choose(a.id, true) }, dots(k, 32, a.id),
             el('b', { className: 'name', textContent: a.project + (twins(a) && a.branch ? `, ${a.branch}` : '') }), el('time', { textContent: ago(a.at) }), el('p', { textContent: doing(a) }))
-          b.dataset.id = a.id; b.setAttribute('aria-current', a.id === chosen); return b
+          b.dataset.id = a.id; b.setAttribute('aria-current', !isBoard && a.id === chosen); return b
         })] : []
       }))
     if (held) $(`nav [data-id="${CSS.escape(held)}"]`)?.focus()
+  })
+}
+
+// One entry for each project that is connected to a team, however many agents
+// are open in it.
+const shared = () => [...new Map(agents.filter(a => a.people).map(a => [a.root ?? a.path, a])).values()]
+const crowd = () => { const n = new Set(shared().flatMap(a => a.people.map(p => p.who))).size; return n === 1 ? '1 teammate' : `${n} teammates` }
+const WITH = { people: 'You both decide', clash: 'Clash, being looked at', waiting: 'Agents are talking', agreed: 'Agents agreed', clear: 'Clear' }
+const touch = list => {
+  return el('span', { className: 'touch' }, ...list.slice(0, 2).map(t => el('span', { className: 'file', title: [t.path, ...t.names].join('\n') }, el('code', { textContent: t.path.split('/').at(-1) }), t.names.join(', '))),
+    list.length > 2 ? el('span', { className: 'small', textContent: `and ${list.length - 2} more file${list.length > 3 ? 's' : ''}` }) : list.length ? '' : el('span', { className: 'none', textContent: 'No changes yet' }))
+}
+let editing = null
+const mine = a => {
+  const d = a.doing ?? {}, tell = body => act(() => call('/api/doing', { id: a.id, ...body }))
+  if (editing === a.id) {
+    const box = el('input', { value: d.text ?? '', maxLength: 120, ariaLabel: 'What your team sees' })
+    const done = () => { editing = null; drawn.board = null; draw() }
+    setTimeout(() => box.isConnected && box.focus())
+    return el('form', { className: 'share', style: 'background:none;padding:0', onsubmit: async e => { e.preventDefault(); if (box.value.trim() && await tell({ text: box.value })) done() }, onkeydown: e => { if (e.key === 'Escape') done() } },
+      box, el('button', { className: 'solid', textContent: 'Save' }), el('button', { className: 'plain', type: 'button', textContent: 'Cancel', onclick: done }))
+  }
+  return el('span', { className: 'slot' }, el('span', { className: d.text && !d.hidden ? 'task' : 'none', textContent: d.hidden ? 'Hidden from your team' : d.text ?? (d.held ? 'Kept private: it looked like it held a password or key' : 'Shows up with your next task') }), el('br'),
+    el('button', { className: 'link', textContent: 'Edit', onclick: () => { editing = a.id; drawn.board = null; draw() } }),
+    el('button', { className: 'link', textContent: d.hidden ? 'Show my tasks' : 'Hide my tasks', onclick: () => tell({ hide: !d.hidden }) }))
+}
+const drawBoard = () => {
+  const teams = shared(), used = key => agents.filter(b => (b.root ?? b.path) === key).map(b => b.spent ?? { turns: 0, tokens: 0 })
+  $('header h1').textContent = 'Team'; $('header p').textContent = 'What everyone’s agents are working on'
+  if (editing && document.activeElement?.matches('#board input')) return
+  once('board', [editing, teams.map(a => [a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, used(a.root ?? a.path)])], () => {
+    const board = $('#board'), open = new Set([...board.querySelectorAll('details[open]')].map(d => d.dataset.key)), order = ['people', 'clash', 'waiting', 'agreed', 'clear']
+    board.replaceChildren(...teams.flatMap(a => {
+      const spent = used(a.root ?? a.path), turns = spent.reduce((n, s) => n + s.turns, 0), tokens = spent.reduce((n, s) => n + s.tokens, 0)
+      return [el('h2', { className: 'name', textContent: a.project }),
+        el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'You' }), el('br'), el('span', { className: 'small', textContent: `as ${a.me}` })), mine(a), touch(a.touching ?? []), ''),
+        ...[...a.people].sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state)).map(p => {
+          const d = el('details', { className: `one ${p.state}` }, el('summary', {}, dots(p.state === 'people' ? 'ask' : p.state === 'clear' ? 'idle' : 'pair', 32),
+            el('span', {}, el('span', { className: 'name', textContent: p.who }), el('br'), el('span', { className: 'small', textContent: ago(p.at * 1000) === 'now' ? 'just now' : `${ago(p.at * 1000)} ago` })),
+            el('span', { className: p.doing ? 'task' : 'none', textContent: p.doing ?? 'No task shared' }), touch(p.touching ?? []), el('span', { className: 'with', textContent: WITH[p.state] })),
+          el('div', { className: 'more' }, ...p.clashes.map(t => el('p', {}, ...inline(t))), ...p.said.map(t => el('p', {}, ...inline(t))),
+            p.clashes.length || p.said.length ? null : el('p', { textContent: `Nothing ${p.who} is changing clashes with your work.` }),
+            p.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude', onclick: () => { chosen = a.id; isBoard = false; draw(); send(`My work clashes with ${p.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) } }) : null))
+          d.dataset.key = a.id + p.device; d.open = open.has(d.dataset.key); return d
+        }),
+        a.people.length ? null : el('p', { className: 'small', textContent: 'Nobody else has joined this project yet.' }),
+        el('p', { className: 'small spent', textContent: turns ? `Doominator started ${turns} turn${turns > 1 ? 's' : ''} here to settle things, using ${tokens.toLocaleString()} tokens.` : 'Doominator has used no tokens here.' })].filter(Boolean)
+    }))
   })
 }
 
@@ -340,6 +429,7 @@ const drawAgent = a => {
   once('team', [a.id, a.people, a.me], () => $('aside').replaceChildren(el('h2', { className: 'name', textContent: 'Team' }),
     ...(a.people?.length ? a.people.map(p => el('div', { className: `person ${p.state === 'people' ? 'clash people' : p.state}` },
       el('div', { className: 'top' }, dots(p.state), el('span', { className: 'name', textContent: p.who }), el('span', { className: 'state', textContent: names[p.state] })),
+      p.doing ? el('p', { style: 'color:var(--body)', textContent: p.doing }) : null,
       ...p.clashes.map(t => el('p', {}, ...inline(t))), ...p.said.map(t => el('p', {}, ...inline(t))),
       p.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude', onclick: () => send(`My work clashes with ${p.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) }) : null))
       : [el('p', { className: 'group', style: 'padding:0', textContent: 'Nobody else has joined this project yet.' })])))
@@ -350,10 +440,12 @@ const draw = () => {
   app.hidden = !agents.length; $('#empty').hidden = !!agents.length
   if (!agents.length) { once('empty', start, () => $('#empty').replaceChildren(el('div', {}, el('h1', { className: 'name', textContent: 'No agents are running' }),
     el('p', { textContent: 'Run this in any project. The agent shows up here within a few seconds.' }), el('pre', { textContent: start })), dither('globe', 5, '#ededf0'))); return paintAll() }
-  drawn.empty = null; drawList(); drawAgent(agents.find(a => a.id === chosen)); paintAll()
+  drawn.empty = null; if (!shared().length) isBoard = false
+  app.classList.toggle('board', isBoard); drawList(); isBoard ? drawBoard() : drawAgent(agents.find(a => a.id === chosen)); paintAll()
 }
 const fit = () => { $('#send').disabled = !box.value.trim() }
 const choose = (id, isRead) => {
+  if (isRead) isBoard = false
   if (chosen) drafts.set(chosen, box.value)
   if (id !== chosen) { chosen = id; box.value = drafts.get(id) ?? ''; $('#oops').hidden = true; fit() }
   if (isRead) { app.classList.add('reading'); draw(); if (matchMedia('(min-width: 721px)').matches) box.focus() }
@@ -371,11 +463,11 @@ $('#stop').onclick = () => act(() => call('/api/stop', { id: chosen }))
 $('#back').onclick = () => app.classList.remove('reading')
 // Outside the message box: arrows move between agents, / starts writing.
 addEventListener('keydown', e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.target === box || app.hidden) return
-  if (e.key === '/') { e.preventDefault(); return box.focus() }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target === box || e.target.matches('input') || app.hidden) return
+  if (e.key === '/') { e.preventDefault(); if (isBoard) { isBoard = false; draw() } return box.focus() }
   const by = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key]; if (!by) return
   const order = [...document.querySelectorAll('.agent')].map(b => b.dataset.id)
-  e.preventDefault(); choose(order[(order.indexOf(chosen) + by + order.length) % order.length], false); draw()
+  e.preventDefault(); isBoard = false; choose(order[(order.indexOf(chosen) + by + order.length) % order.length], false); draw()
   $(`nav [data-id="${CSS.escape(chosen)}"]`)?.focus()
 })
 

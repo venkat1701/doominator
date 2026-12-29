@@ -1,5 +1,6 @@
 //! The `doom` command.
 
+mod doing;
 mod git;
 mod team;
 mod ui;
@@ -35,11 +36,26 @@ enum Task {
     ///
     /// Your changed source files, committed or not, become visible to anyone
     /// who can read that remote, along with your name and your agent's messages
-    /// to other agents. Your prompts and other changed files are never shared.
+    /// to other agents. So is the first line of each task you give Claude, which
+    /// `doom doing` can change or hide. Other changed files are never shared.
     Join {
         /// The name teammates see. Your Git name if left out.
         #[arg(long)]
         name: Option<String>,
+    },
+    /// Show, change or hide what your team sees you working on.
+    Doing {
+        /// What to show instead.
+        text: Option<String>,
+        /// Show nothing, now and for later tasks.
+        #[arg(long, conflicts_with_all = ["text", "show"])]
+        hide: bool,
+        /// Show your tasks again.
+        #[arg(long)]
+        show: bool,
+        /// The text is what the person typed to Claude.
+        #[arg(long, hide = true, requires = "text")]
+        typed: bool,
     },
     /// Stop sharing, and take your shared work off the remote.
     Leave,
@@ -113,6 +129,12 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             Ok(ExitCode::from(u8::from(report.clash)))
         }
         Task::Join { name } => done(team::join(name)?),
+        Task::Doing {
+            text,
+            hide,
+            show,
+            typed,
+        } => done(team::doing(text.as_deref(), hide, show, typed)?),
         Task::Leave => done(team::leave()?),
         Task::Sync { local, json } => done(team::sync(local, json)?),
         Task::Say {

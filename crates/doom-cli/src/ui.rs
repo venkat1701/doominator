@@ -299,6 +299,15 @@ impl Hub {
                 }
                 agent.orders.push(json!({ "kind": "send", "text": text }));
             }
+            "/api/doing" => {
+                let mut order = json!({ "kind": "doing" });
+                match (body["text"].as_str().map(str::trim), body["hide"].as_bool()) {
+                    (Some(text), _) if !text.is_empty() => order["text"] = text.into(),
+                    (_, Some(hide)) => order["hide"] = hide.into(),
+                    _ => return (400, json!({ "error": "write something first" })),
+                }
+                agent.orders.push(order);
+            }
             "/api/stop" => agent.orders.push(json!({ "kind": "stop" })),
             "/api/answer" => match (&mut agent.ask, body["allow"].as_bool()) {
                 (Some(ask), Some(allow)) if ask.ask["id"] == body["ask"] => {

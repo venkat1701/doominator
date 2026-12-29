@@ -4,15 +4,16 @@
 //! holds its signed messages and `work` its current source files. With one
 //! writer each, nothing here can conflict.
 
+use crate::doing::{Doing, first_line, looks_secret};
 use crate::git::{Error, Repo};
 use crate::{find, line};
 use clap::ValueEnum;
 use doom_core::event::{Act, DeviceId, Event, EventId, MAX_SIZE, Payload, SpaceId};
 use doom_core::log::Log;
 use doom_core::talk::{State, Talk, messages, talks};
-use doom_map::{Clash, Effect, Level};
+use doom_map::{Clash, Effect, Level, changes};
 use ed25519_dalek::SigningKey;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const SPACE_CONTEXT: &str = "doominator 2026-12 space id v1";
 const RECENT_SECONDS: i64 = 14 * 86_400;
 const MAX_TEXT: usize = 2_000;
+const MOST_FILES: usize = 40;
+const MOST_NAMES: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Word {
@@ -45,6 +48,11 @@ pub enum Word {
 #[derive(Serialize)]
 struct Report {
     me: String,
+    /// The project's folder, to match the paths in `touching`.
+    root: String,
+    /// What this person's team sees them working on.
+    doing: Doing,
+    touching: Vec<Touch>,
     /// Whether the remote could be reached.
     fresh: bool,
     people: Vec<Person>,
@@ -56,12 +64,27 @@ struct Person {
     who: String,
     device: String,
     at: i64,
+    doing: Option<String>,
+    touching: Vec<Touch>,
     clashes: Vec<String>,
     /// `clear`, `clash`, `waiting`, `agreed` or `people`.
     state: &'static str,
     plan: Option<String>,
     /// The latest messages between the two agents, oldest first.
     said: Vec<String>,
+}
+
+/// A file someone is changing, and the named pieces in it.
+#[derive(Clone, Serialize)]
+struct Touch {
+    path: String,
+    names: Vec<String>,
+}
+
+/// What travels beside shared work.
+#[derive(Default, Serialize, Deserialize)]
+struct Note {
+    doing: Option<String>,
 }
 
 /// One thing for this person's agent, or for the person.
@@ -90,6 +113,8 @@ struct Peer {
     /// What clashes, as `path#name`, or just the path when only Git objects.
     about: BTreeSet<String>,
     lines: Vec<String>,
+    doing: Option<String>,
+    touching: Vec<Touch>,
 }
 
 pub fn join(name: Option<String>) -> Result<String, Error> {
@@ -118,7 +143,7 @@ pub fn join(name: Option<String>) -> Result<String, Error> {
     });
     match shared {
         Ok(others) => Ok(format!(
-            "Connected as {who}. {others} teammate{} here.\nYour changed source files are now visible to anyone who can read this remote. To stop: doom leave\n",
+            "Connected as {who}. {others} teammate{} here.\nYour changed source files and the first line of each task you give Claude are now visible to anyone who can read this remote.\nTo change or hide the task: doom doing. To stop: doom leave\n",
             if others == 1 { " is" } else { "s are" }
         )),
         Err(error) => {
@@ -126,6 +151,43 @@ pub fn join(name: Option<String>) -> Result<String, Error> {
             Err(error)
         }
     }
+}
+
+/// Show, change or hide what teammates see this person working on.
+pub fn doing(text: Option<&str>, hide: bool, show: bool, typed: bool) -> Result<String, Error> {
+    let space = Space::open(Repo::open()?)?;
+    let mut doing = space.doing();
+    if hide || show {
+        doing.hidden = hide;
+    }
+    match text {
+        Some(text) if typed => doing.hear(text),
+        Some(text) if looks_secret(text) => {
+            return Err(Error::Refused(
+                "that looks like it holds a password or key, so it was not shared".into(),
+            ));
+        }
+        Some(text) => {
+            doing = Doing {
+                text: first_line(text),
+                ..Doing::default()
+            };
+        }
+        None => {}
+    }
+    let saved = serde_json::to_vec(&doing).expect("plain data always encodes");
+    save(&space.dir.join("doing"), &saved)?;
+    Ok(match doing.shared() {
+        _ if doing.hidden => {
+            "Your team doesn't see your tasks. To show them: doom doing --show\n".into()
+        }
+        Some(text) => format!("Your team sees: {text}\n"),
+        None if doing.held => {
+            "Your last task looked like it held a password or key, so your team doesn't see it.\n"
+                .into()
+        }
+        None => "Your team sees no task yet.\n".into(),
+    })
 }
 
 pub fn leave() -> Result<String, Error> {
@@ -147,14 +209,15 @@ pub fn sync(local: bool, json: bool) -> Result<String, Error> {
             .is_ok();
     space.load_team()?;
     let peers = space.peers(&space.my_work()?)?;
-    let report = space.report(&peers, fresh);
+    let report = space.report(&peers, fresh)?;
     if json {
         let text = serde_json::to_string(&report).expect("plain data always encodes");
         return Ok(text + "\n");
     }
     let mut text = String::new();
     for one in &report.people {
-        let _ = writeln!(text, "{}: {}", one.who, one.state);
+        let doing = one.doing.as_deref().unwrap_or("no task shared");
+        let _ = writeln!(text, "{}: {} ({doing})", one.who, one.state);
         for line in &one.clashes {
             let _ = writeln!(text, "  {line}");
         }
@@ -364,6 +427,41 @@ impl Space {
         Ok(())
     }
 
+    fn doing(&self) -> Doing {
+        let saved = std::fs::read(self.dir.join("doing")).unwrap_or_default();
+        serde_json::from_slice(&saved).unwrap_or_default()
+    }
+
+    fn note_of(&self, commit: &str) -> Note {
+        let note = self.repo.note(commit).unwrap_or_default();
+        let note: Note = serde_json::from_str(&note).unwrap_or_default();
+        let one_line = |text: String| plain(&text, 200).replace('\n', " ");
+        Note {
+            doing: note.doing.map(one_line).filter(|text| !text.is_empty()),
+        }
+    }
+
+    /// What `side` changes that the main line does not have yet.
+    fn touched(&self, side: &str) -> Vec<Touch> {
+        let start = self.repo.left_main(side);
+        let edits = start.and_then(|start| self.repo.edits(&start, side).ok());
+        let files = edits.unwrap_or_default().into_iter().take(MOST_FILES);
+        files
+            .map(|edit| {
+                let found = changes(&edit.path, edit.before.as_deref(), edit.after.as_deref());
+                let names: BTreeSet<String> = found
+                    .iter()
+                    .map(|c| plain(&c.name, 100))
+                    .filter(|name| !name.is_empty())
+                    .collect();
+                Touch {
+                    path: plain(&edit.path, 300),
+                    names: names.into_iter().take(MOST_NAMES).collect(),
+                }
+            })
+            .collect()
+    }
+
     fn my_work(&self) -> Result<String, Error> {
         let head = self.repo.commit("HEAD")?;
         self.repo
@@ -376,7 +474,15 @@ impl Space {
         let head = self.repo.commit("HEAD")?;
         let tree = self.repo.shared_tree()?;
         let log = std::fs::read(self.dir.join("log")).unwrap_or_default();
-        let now = format!("{head} {tree} {}", blake3::hash(&log));
+        let note = Note {
+            doing: self.doing().shared().map(str::to_owned),
+        };
+        let note = serde_json::to_string(&note).expect("plain data always encodes");
+        let now = format!(
+            "{head} {tree} {} {}",
+            blake3::hash(&log),
+            blake3::hash(note.as_bytes())
+        );
         let sent = self.dir.join("sent");
         if !always && std::fs::read_to_string(&sent).is_ok_and(|last| last == now) {
             return Ok(());
@@ -384,7 +490,7 @@ impl Space {
         self.repo.share(&[
             (
                 format!("refs/doom/work/{me}"),
-                Some(self.repo.commit_tree(&tree, Some(&head))?),
+                Some(self.repo.work_commit(&tree, &head, &note)?),
             ),
             (
                 format!("refs/doom/log/{me}"),
@@ -433,6 +539,8 @@ impl Space {
                 found,
                 about,
                 lines,
+                doing: self.note_of(&commit).doing,
+                touching: self.touched(&commit),
             });
         }
         // Two people can share a name, and every name must mean one of them.
@@ -539,7 +647,7 @@ impl Space {
         }
     }
 
-    fn report(&self, peers: &[Peer], fresh: bool) -> Report {
+    fn report(&self, peers: &[Peer], fresh: bool) -> Result<Report, Error> {
         let all = talks(&self.log);
         let mut todo = vec![];
         let mut people = vec![];
@@ -551,18 +659,23 @@ impl Space {
                 who: peer.who.clone(),
                 device: hex(&peer.device.0)[..8].to_owned(),
                 at: peer.at,
+                doing: peer.doing.clone(),
+                touching: peer.touching.clone(),
                 clashes: peer.lines.clone(),
                 state,
                 plan,
                 said: said[said.len().saturating_sub(4)..].to_vec(),
             });
         }
-        Report {
+        Ok(Report {
             me: self.names.get(&self.me()).cloned().unwrap_or_default(),
+            root: self.repo.root()?,
+            doing: self.doing(),
+            touching: self.touched(&self.my_work()?),
             fresh,
             people,
             todo,
-        }
+        })
     }
 
     /// Where things stand with one teammate, and whose move it is.
@@ -587,7 +700,10 @@ impl Space {
                 .rev()
                 .filter(|t| t.between(me, peer.device) && t.state != State::Replaced)
         };
-        let facts = peer.lines.join("\n");
+        let mut facts = peer.lines.join("\n");
+        if let Some(doing) = &peer.doing {
+            let _ = write!(facts, "\n{who}'s task: {doing}");
+        }
         let waiting = with().find(|t| t.state == State::Waiting(me));
         let Some(talk) = waiting.or_else(|| with().find(|t| touches(t, &peer.about))) else {
             return self.start(peer, None, &facts, &mut add);

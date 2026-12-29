@@ -1,13 +1,19 @@
 // Connects this session to the page that `doom ui` serves. When no page is
 // running, all of this does nothing.
-import { atom, read } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 
-import type { Team } from '../types'
+import type { Spent, Team } from '../types'
 
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
   shape: 'team-1',
 })
+
+const spent = atom(
+  { plugin: 'doom', key: 'spent' } as const,
+  { turns: 0, tokens: 0 } as Spent,
+  { shape: 'spent-1' },
+)
 
 const LOOK_EVERY_MS = 3000
 const MOST_ITEMS = 80
@@ -17,6 +23,9 @@ type Item = { role: 'you' | 'claude' | 'doom' | 'step'; text: string }
 
 let isLinked = false
 let isEnded = false
+let isOurTurn = false
+// When this agent last did something, which news from teammates does not change.
+let movedAt = 0
 let turnId: string | undefined
 let status: { status: string; waitingFor?: string } = { status: 'idle' }
 
@@ -33,6 +42,56 @@ async function post($: EngineInterface, path: string, body: object) {
     throw new Error(`doom ui answered ${answer.status}`)
   }
   return JSON.parse(answer.text)
+}
+
+// Asks doom to share this person's work and fetch everyone else's.
+export async function syncTeam($: EngineInterface, isLocal: boolean) {
+  const ran = await $.process.run(
+    [`${$.plugin.root}/bin/doom`, 'sync', '--json', ...(isLocal ? ['--local'] : [])],
+    { timeoutMs: 40_000 },
+  )
+  const now = ran.exitCode === 0 ? (JSON.parse(ran.stdout) as Team) : null
+  await update($, team, () => now)
+  return now
+}
+
+// Counts what a turn that doominator started used, context read again included.
+export async function countTurn(
+  $: EngineInterface,
+  usage: Record<string, unknown> | undefined,
+) {
+  if (!isOurTurn) {
+    return
+  }
+  isOurTurn = false
+  const tokens = [
+    'input_tokens',
+    'cache_creation_input_tokens',
+    'cache_read_input_tokens',
+    'output_tokens',
+  ].reduce((sum, kind) => sum + Number(usage?.[kind] ?? 0), 0)
+  await update($, spent, was => ({
+    turns: was.turns + 1,
+    tokens: was.tokens + tokens,
+  }))
+}
+
+// Teammates see the first line of a task. What doominator itself wrote, and
+// notices from Claude Code, are not tasks.
+async function noteTask($: EngineInterface, text: string) {
+  if (/^\s*[</]/.test(text) || /^My work clashes with/.test(text)) {
+    return
+  }
+  if (await read($, team)) {
+    await $.process.run([
+      `${$.plugin.root}/bin/doom`,
+      'doing',
+      '--typed',
+      '--',
+      text.slice(0, MOST_TEXT),
+    ])
+    await syncTeam($, true)
+  }
 }
 
 const nameOf = (path: unknown) => String(path ?? '').split('/').pop() ?? ''
@@ -97,19 +156,42 @@ async function report($: EngineInterface) {
     path: cwd,
     branch: branch?.exitCode === 0 ? branch.stdout.trim() : '',
     ...status,
-    at: await $.clock.now(),
+    at: movedAt,
     items: items(await $.session.messages()),
     me: now?.me ?? null,
     people: now?.people ?? null,
+    root: now?.root ?? null,
+    doing: now?.doing ?? null,
+    touching: now?.touching ?? [],
+    spent: await read($, spent),
   })
 }
-export function tellPage($: EngineInterface) {
-  return report($).catch(() => undefined)
+export async function tellPage($: EngineInterface, isNews = false) {
+  try {
+    if (!isNews) {
+      movedAt = await $.clock.now()
+    }
+    await report($)
+  } catch {
+    // The page closed; `link` looks for it again.
+  }
 }
 
 async function follow($: EngineInterface, order: any) {
   if (order.kind === 'stop' && turnId) {
     await $.turn.abort({ turnId })
+  }
+  if (order.kind === 'doing') {
+    await $.process.run([
+      `${$.plugin.root}/bin/doom`,
+      'doing',
+      ...(typeof order.text === 'string'
+        ? ['--', order.text]
+        : [order.hide ? '--hide' : '--show']),
+    ])
+    // Goes out now: hiding something should not wait for the next round.
+    await syncTeam($, false)
+    await tellPage($)
   }
   if (order.kind === 'send') {
     // The person typed this on their own page. Without `wait: false` it would
@@ -142,7 +224,8 @@ async function link($: EngineInterface) {
 }
 
 // Called at the start of a session.
-export function findPage($: EngineInterface) {
+export async function findPage($: EngineInterface) {
+  movedAt = await $.clock.now()
   void link($)
   $.clock.every(LOOK_EVERY_MS, () => link($))
 }
@@ -165,6 +248,10 @@ export const connectPage: Register = on => {
   on('turn.start', ($, e, next) => {
     if (e.agentId === undefined) {
       turnId = e.turnId
+      isOurTurn = e.text.includes('Doominator:')
+      if (!isOurTurn) {
+        void noteTask($, e.text).catch(() => undefined)
+      }
       void tellPage($)
     }
     return next(e)

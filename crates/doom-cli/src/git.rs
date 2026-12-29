@@ -217,6 +217,42 @@ impl Repo {
         Ok(self.run(&args)?.trim().to_owned())
     }
 
+    /// Shared work, with a note for teammates.
+    pub fn work_commit(&self, tree: &str, head: &str, note: &str) -> Result<String, Error> {
+        let args = [
+            "commit-tree",
+            tree,
+            "-p",
+            head,
+            "-m",
+            "doominator",
+            "-m",
+            note,
+        ];
+        Ok(self.run(&args)?.trim().to_owned())
+    }
+
+    pub fn note(&self, commit: &str) -> Result<String, Error> {
+        Ok(self
+            .run(&["show", "-s", "--format=%b", commit])?
+            .trim()
+            .to_owned())
+    }
+
+    /// Where work leaves the project's main line, or `None` without one.
+    pub fn left_main(&self, side: &str) -> Option<String> {
+        let main = ["origin/HEAD", "origin/main", "origin/master"];
+        let main = main.iter().find_map(|name| self.commit(name).ok())?;
+        self.common_start(&main, side).ok()
+    }
+
+    pub fn root(&self) -> Result<String, Error> {
+        Ok(self
+            .run(&["rev-parse", "--show-toplevel"])?
+            .trim()
+            .to_owned())
+    }
+
     fn feed(&self, args: &[&str], input: &[u8]) -> Result<String, Error> {
         let mut child = self
             .git()

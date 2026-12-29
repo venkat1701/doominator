@@ -248,9 +248,12 @@ test('two branches by one person can be told apart', async ($, on) => {
 
 const TEAM = (kind: string, state: string) => ({
   me: 'Maya',
+  root: '/code/shop',
+  doing: { text: null, hidden: false, held: false },
+  touching: [],
   fresh: true,
   people: [
-    { who: 'Arjun', device: 'ab', at: NOW, clashes: ['auth.py: renamed'], state, plan: null, said: ['Arjun proposes: I write it'] },
+    { who: 'Arjun', device: 'ab', at: NOW, doing: 'Add rate limits', touching: [{ path: 'auth.py', names: ['log_in'] }], clashes: ['auth.py: renamed'], state, plan: null, said: ['Arjun proposes: I write it'] },
   ],
   todo: [{ id: `${kind}:1`, kind, who: 'Arjun', text: 'Arjun renamed sign_in' }],
 })
@@ -360,10 +363,11 @@ const page = (on: any, answers: Record<string, any[]>) => {
       },
     ],
   }))
-  on('http.fetch', (_: any, e: any) => {
+  on('http.fetch', async (_: any, e: any) => {
     const path = e.url.replace('http://doom', '')
     got.push({ path, body: JSON.parse(e.init?.body ?? e.body) })
-    const next = path === '/report' ? {} : answers[path]?.shift()
+    const now = path === '/report' ? {} : answers[path]?.shift()
+    const next = typeof now === 'function' ? await now() : now
     return next
       ? { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(next) } }
       : { deny: 'the page has closed' }
@@ -385,4 +389,54 @@ test('the page sees what an agent is doing and can give it work', async ($, on) 
     { role: 'claude', text: 'Done.' },
     { role: 'step', text: 'Edited a.ts' },
   ])
+})
+
+test('Claude hears once, before writing, that a teammate is changing a file', async ($, on) => {
+  const now = TEAM('adapt', 'clear')
+  machine(on, [], [], [], { now: { ...now, todo: [] } })
+  await joined($)
+  const open = (path: string): any =>
+    $.tool.call({ tool: 'Read', file_path: path } as any)
+  expect((await open('/code/shop/other.py')).context ?? []).toEqual([])
+  const first = await open('/code/shop/auth.py')
+  expect(first.context[0]).toContain('Arjun is changing log_in in auth.py, for: Add rate limits')
+  expect(first.context[0]).toContain('act `ask`')
+  expect((await open('/code/shop/auth.py')).context ?? []).toEqual([])
+})
+
+test('a task is shared, but not what doominator wrote, and its turns are counted', async ($, on) => {
+  const ran = machine(on, [], [], [], { now: { ...TEAM('adapt', 'clear'), todo: [] } })
+  const got = page(on, { '/orders': [] })
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '', usage: { input_tokens: 5, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'm' } }))
+  await joined($)
+  const turn = async (text: string) => {
+    await $.turn.start({ text, turnId: 't' } as any)
+    await $.turn.complete({ reason: 'answer', answer: '', turnId: 't' } as any)
+  }
+  const tasks = () => ran.filter(argv => argv[1] === 'doing').map(argv => argv[4])
+  await turn('Add a refund button')
+  await settled(() => tasks().length > 0)
+  await turn('Doominator: coordinate with Arjun')
+  await turn('<task-notification>x</task-notification>')
+  expect(tasks()).toEqual(['Add a refund button'])
+  await start($)
+  await settled(() => got.length > 0)
+  expect(got[0]?.body.spent).toEqual({ turns: 1, tokens: 12 })
+})
+
+test('news from teammates reaches the page while this agent is idle', async ($, on) => {
+  const team = TEAM('adapt', 'clear')
+  const known = { now: { ...team, people: [], todo: [] } as unknown }
+  machine(on, [], [], [], known)
+  // The page has no orders for a long while, so only news can cause a report.
+  const later = () => new Promise(done => setTimeout(() => done({ orders: [] }), 2000))
+  const got = page(on, { '/orders': [later] })
+  const seen = () => got.some(({ body }) => body.people?.[0]?.who === 'Arjun')
+  await start($)
+  await settled(() => got.some(({ path }) => path === '/orders'))
+  known.now = { ...team, todo: [] }
+  await start($)
+  await settled(seen)
+  expect(seen()).toBe(true)
 })

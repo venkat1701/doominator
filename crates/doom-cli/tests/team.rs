@@ -353,3 +353,53 @@ fn a_question_for_the_people_arrives_even_when_nothing_clashes() {
     doom(&t.arjun, &["seen", now["todo"][0]["id"].as_str().unwrap()]);
     assert!(kinds(&t.arjun).is_empty());
 }
+
+#[test]
+fn teammates_see_the_task_and_what_it_touches() {
+    let t = team();
+    let changed = AUTH.replace("return None", "return 1");
+    write(&t.arjun, "auth.py", &format!("LIMIT = 5\n{changed}"));
+    let typed = |text: &str| doom(&t.arjun, &["doing", "--typed", "--", text]);
+    typed("Add rate limits to sign-in\nand some detail that stays private");
+    sync(&t.arjun);
+    let see = || sync(&t.maya)["people"][0].clone();
+    let arjun = see();
+    assert_eq!(arjun["doing"], "Add rate limits to sign-in");
+    assert_eq!(arjun["touching"][0]["path"], "auth.py");
+    let names = arjun["touching"][0]["names"].as_array().unwrap();
+    assert!(names.iter().any(|name| name == "sign_out"), "{names:?}");
+    assert!(names.iter().all(|name| name != ""), "{names:?}");
+    assert_eq!(arjun["state"], "clear");
+
+    typed("now sign in with password: hunter2");
+    sync(&t.arjun);
+    assert!(see()["doing"].is_null());
+    doom(&t.arjun, &["doing", "Rate limits"]);
+    sync(&t.arjun);
+    assert_eq!(see()["doing"], "Rate limits");
+
+    doom(&t.arjun, &["doing", "--hide"]);
+    typed("Remove the old sign-in page");
+    sync(&t.arjun);
+    assert!(see()["doing"].is_null());
+    assert!(doom(&t.arjun, &["doing", "--show"]).contains("Remove the old sign-in page"));
+}
+
+#[test]
+fn merged_work_no_longer_counts_as_touching() {
+    let t = team();
+    write(
+        &t.arjun,
+        "auth.py",
+        &AUTH.replace("return None", "return 1"),
+    );
+    git(&t.arjun, &["commit", "-qam", "change"]);
+    git(&t.arjun, &["push", "-q", "origin", "HEAD:main"]);
+    git(&t.arjun, &["fetch", "-q"]);
+    write(&t.arjun, "new.py", "def fresh():\n    return 1\n");
+    sync(&t.arjun);
+    git(&t.maya, &["fetch", "-q"]);
+    let touching = sync(&t.maya)["people"][0]["touching"].clone();
+    assert_eq!(touching.as_array().unwrap().len(), 1, "{touching}");
+    assert_eq!(touching[0]["path"], "new.py");
+}
