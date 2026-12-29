@@ -51,6 +51,12 @@ You need Claude Code and Git 2.29 or newer. The installer adds the plugin to
 Claude Code and puts `doom` on your PATH, without root or administrator rights.
 Run it again to update.
 
+Or let your agent do it. Paste this into Claude Code:
+
+```
+Read https://raw.githubusercontent.com/venkat1701/doominator/main/SETUP.md and set up doominator for me.
+```
+
 To remove it, run `doom setup --remove` and delete `~/.doominator/app`.
 
 <details>
