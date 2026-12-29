@@ -22,8 +22,10 @@
 [hidden] { display: none !important }
 body { margin: 0; height: 100dvh; background: var(--bg); color: var(--body); font: 15px/1.6 ui-rounded, -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: start; transition: background .15s }
-:focus-visible { outline: 2px solid #c9c9d2; outline-offset: 2px }
-section:focus-visible { outline: 0 }
+/* Rings are for finding your way by keyboard. A click never draws one. */
+:focus-visible { outline: 0 }
+.keys :focus-visible { outline: 2px solid #c9c9d2; outline-offset: 2px }
+.keys :is(section, textarea):focus-visible { outline: 0 }
 h1, h2, h3, p { margin: 0; font-size: inherit; font-weight: 400 }
 .name { color: var(--ink); font-weight: 550 }
 .small, .agent p, .agent time, .group, header p, .person p, .person .state, .brand .count { font-size: 13px; color: var(--soft) }
@@ -112,8 +114,9 @@ footer > * { max-width: 720px; margin-inline: auto }
 #ask .plain:hover { background: #151d92 }
 #ask :focus-visible { outline-color: #fff }
 form { display: flex; align-items: end; gap: 8px; background: var(--raise); padding: 7px 7px 7px 20px; border-radius: 27px }
-footer form, .new form { transition: box-shadow .2s, background .2s }
-footer form:focus-within, .new form:focus-within { background: #27272d; box-shadow: 0 0 0 1px #7b7b87, 0 0 0 6px #ffffff12 }
+footer form, .new form { transition: background .2s }
+footer form:focus-within, .new form:focus-within { background: #27272c }
+.keys form:has(textarea:focus) { box-shadow: 0 0 0 1.5px #7b7b87 }
 textarea { flex: 1; font: inherit; color: var(--ink); background: none; border: 0; outline: 0; resize: none; padding: 8px 0; max-height: 200px; field-sizing: content }
 textarea::placeholder { color: var(--soft) }
 #send { width: 40px; height: 40px; padding: 0; justify-content: center }
@@ -735,6 +738,9 @@ box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 $('#stop').onclick = () => act(() => call('/api/stop', { id: chosen }))
 $('#close').onclick = () => act(() => call('/api/close', { id: chosen }))
 $('#back').onclick = () => app.classList.remove('reading')
+const isKeys = on => document.documentElement.classList.toggle('keys', on)
+addEventListener('pointerdown', () => isKeys(false), true)
+addEventListener('keydown', e => { if (e.key === 'Tab' || (e.key.startsWith('Arrow') && !e.target.matches('input, textarea, select'))) isKeys(true) }, true)
 // Outside the message box: arrows move between agents, / starts writing.
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target === box || e.target.matches('input, textarea, select') || app.hidden) return
