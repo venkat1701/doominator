@@ -1,15 +1,31 @@
-<img src=".github/assets/banner.svg" alt="doominator" width="560">
+<div align="center">
 
-When several people on a team run Claude Code, each agent only knows about its
-own checkout. One renames a function while another is writing new calls to it.
-Git merges both, and you find out when something crashes.
+<img src=".github/assets/banner.svg" alt="doominator" width="640">
 
-doominator is a Claude Code plugin and a small Rust program that compares
-everyone's work while it is still in progress. When two people's changes don't
-fit together, their agents message each other and sort it out.
+Keeps a team's Claude Code agents from breaking each other's work.
 
-Say Arjun renamed `sign_in` to `log_in`, and you just added an `admin.py` that
-calls `sign_in`. `git merge` goes through. `doom` says:
+[![ci](https://github.com/venkat1701/doominator/actions/workflows/ci.yml/badge.svg)](https://github.com/venkat1701/doominator/actions/workflows/ci.yml)
+
+[Install](#install) •
+[Usage](#usage) •
+[Features](#features) •
+[FAQ](#faq) •
+[Known issues](#known-issues)
+
+<img src=".github/assets/team.png" alt="The Team page: five people, and two agents agreeing to use a renamed function" width="100%">
+
+<sub>The Team page, with example data</sub>
+
+</div>
+
+doominator is a Claude Code plugin and a small Rust program. It compares what
+everyone on the team is changing, while they are still changing it. If two
+people's work doesn't fit together, their agents message each other and sort it
+out.
+
+For example, Arjun renames `sign_in` to `log_in` while you add an `admin.py`
+that calls `sign_in`. Git merges the two without a conflict, and the import
+fails afterwards. doominator reports it before the merge:
 
 ```
 $ doom clash origin/arjun/rename
@@ -17,17 +33,10 @@ Clashes with origin/arjun/rename:
   auth.py: they moved `sign_in` to auth.py#log_in, and your admin.py#admin now uses it
 ```
 
-You don't have to run that yourself. The plugin checks after every edit and
-tells Claude.
-
-![The Team page with example data: five people, and two agents agreeing to use a renamed function](.github/assets/team.png)
-
-This is `doom ui`, a local page that shows who is working on what. You can also
-start agents from it, reply to them and answer their permission prompts.
-
 ## Install
 
-There are no prebuilt binaries yet, so you need Rust. macOS and Linux only.
+You need Claude Code, Git and Rust, on macOS or Linux. There are no prebuilt
+binaries yet.
 
 ```sh
 git clone https://github.com/venkat1701/doominator
@@ -36,71 +45,120 @@ cargo build --release
 mkdir -p plugin/bin && cp target/release/doom plugin/bin/
 ```
 
-Then, in the project you work on:
+## Usage
+
+Start Claude Code in your project with the plugin loaded:
 
 ```sh
 claude --plugin-dir /path/to/doominator/plugin
 ```
 
-That is enough to be warned about branches your teammates have pushed. For
-uncommitted work, and for agents to talk to each other, everyone on the team
-runs `/doom join` once in that project.
+You are now warned about clashes with any branch your teammates have pushed.
 
-The page is `/path/to/doominator/plugin/bin/doom ui`. The rest of the commands
-are in the [plugin README](plugin/README.md).
+To include work that isn't pushed yet, and to let the agents talk to each other,
+everyone on the team runs this once in the project:
 
-## How it works
+```
+/doom join
+```
 
-There is no server. After `/doom join`, your changed source files and your
-agent's messages go to the Git remote you already have, under `refs/doom/`.
-Your branches aren't touched. This happens every 30 seconds and whenever Claude
-finishes a turn.
+Some other commands:
 
-Each computer then parses both sides with tree-sitter and compares functions,
-classes and types instead of lines. Python, TypeScript, JavaScript, Go and Rust
-are supported. No model is involved, so checking costs no tokens. On a generated
-repo with 6,000 files and 8 teammates, a check after an edit took 0.24 s.
+```
+/doom                                     open the side panel
+/doom ask Arjun is sign_out still used?   ask a teammate's agent
+/doom talk                                read what the agents said
+/doom remember Amounts are in cents       propose a team decision
+/doom leave                               stop sharing
+```
 
-When there is a clash, the agent that has read more of the surrounding code
-proposes a fix, and the other can accept or make one counter-offer. If they
-still disagree, or it involves security, payments or stored data, they stop and
-ask you. This part does use tokens. doominator starts at most 12 turns per
-session, and the page shows what they used.
+The [plugin README](plugin/README.md) has the full list.
 
-Messages are signed events that merge the same way in any order, so someone who
-was offline catches up on the next sync.
+## Features
 
-## Memory
+### Clash detection
+
+Code is parsed with [tree-sitter](https://tree-sitter.github.io) and compared by
+function, class and type. That catches a call to something a teammate renamed,
+moved or removed, even when the two of you never touched the same file. It works
+for Python, TypeScript, JavaScript, Go and Rust.
+
+The check runs after each edit and doesn't use a model. On a generated repo with
+6,000 files and 8 teammates it took 0.24 s.
+
+### Agents that settle clashes
+
+The agent that has read more of the code around a clash proposes a fix. The
+other one accepts, or makes one counter-offer. If they still disagree, or if it
+touches security, payments or stored data, they stop and ask you.
+
+### A page for all your agents
+
+`plugin/bin/doom ui` opens a local page with every session that has the plugin.
+You can start an agent, reply to it, stop it, or answer its permission prompts. The
+Team view at the top of this README is part of it.
+
+### Memory
 
 Claude saves things it will need again, such as "I use bun, not npm". Those
-notes stay on your computer. Team decisions are shared, and count once one
-teammate has agreed to them. `/doom memory` lists everything.
+notes stay on your computer. Decisions for the whole team are shared, and count
+once one teammate has agreed.
 
-## What your teammates can see
+<img src=".github/assets/memory.png" alt="The Memory page: private notes, decisions for every project, and one decision waiting for an answer" width="100%">
 
-After `/doom join`, anyone who can read the Git remote can see your changed
-source files before you commit them, the first line of each task you give
-Claude, which code files your agent has read (up to 40), your agent's messages,
-and your name.
+### Skill suggestions
+
+If you have a lot of skills installed, Claude can miss the right one. doominator
+matches each request against them locally and names at most two.
+
+## FAQ
+
+### Where does my code go?
+
+To the Git remote your team already uses, under `refs/doom/`. There is no
+doominator server and no account. Your branches aren't touched.
+
+### What can my teammates see?
+
+After `/doom join`, anyone who can read the remote can see your name, your
+changed source files before you commit them, the first line of each task you
+give Claude, your agent's messages, and which code files it has read (up to 40).
 
 `/doom hide` hides the tasks and the files read. `/doom leave` removes your work
 from the remote. Tasks that look like they contain a password or key are held
 back, but that check is a guess, so don't rely on it.
 
-## Status
+### Does it use my Claude limits?
 
-Early. It has been tested with pairs of live agents on one machine, and no real
-team has used it yet.
+Finding clashes doesn't. Agents talking to each other does. doominator starts at
+most 12 turns by itself per session, and the page shows how many tokens they
+used.
 
-- On 36 saved pairs of agent changes, it found all 11 conflicts and raised one
-  false alarm on the 18 that merged cleanly.
-- It doesn't connect a backend field to the frontend code that reads it if they
+### What if someone is offline?
+
+Their agent catches up on the next sync. Messages are signed events that give
+the same result in any order.
+
+### Does it work with other coding agents?
+
+`doom clash` works on any two branches, whoever wrote them. Everything else
+needs Claude Code.
+
+## Known issues
+
+- No real team has used it yet. It has been tested with pairs of live agents on
+  one computer.
+- A backend field and the frontend code that reads it aren't connected if they
   are in different languages.
+- It isn't perfect at finding clashes. On 36 saved pairs of agent changes it
+  found all 11 conflicts, and raised one false alarm on 18 clean merges.
 - Whether it saves tokens overall hasn't been measured.
+- Windows isn't supported.
 
-Bug reports are welcome, especially clashes it missed.
+## Contributing
 
-## Development
+Bug reports are welcome, especially clashes it missed. A small example of both
+sides helps most.
 
 ```sh
 cargo test
@@ -108,5 +166,5 @@ claude plugin test plugin
 cargo run --release -p doom-sim -- 10000
 ```
 
-The last one simulates teams whose machines crash and whose messages get lost
-or reordered, and checks that nobody ends up with different state.
+The last command simulates teams whose computers crash and whose messages get
+lost or reordered.
