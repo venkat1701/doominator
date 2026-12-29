@@ -36,7 +36,7 @@ impl Folder {
 
     /// Start the link unless it runs, and keep it going a while longer.
     pub fn start(&self) -> Res<()> {
-        std::fs::write(self.path().join("used"), [])?;
+        self.stamp("used")?;
         if self.is_running() {
             return Ok(());
         }
@@ -170,6 +170,22 @@ mod tests {
         let lock = folder.lock().unwrap();
         lock.try_lock().unwrap();
         assert!(folder.is_running());
+    }
+
+    #[test]
+    fn every_nudge_and_every_use_can_be_seen() {
+        let place = tempfile::tempdir().unwrap();
+        std::fs::create_dir(place.path().join("box")).unwrap();
+        let folder = Folder::at(place.path()).unwrap();
+        let used = || place.path().join("used").metadata().unwrap().modified();
+        folder.nudge().unwrap();
+        folder.stamp("used").unwrap();
+        let before = (folder.nudged(), used().unwrap());
+        std::thread::sleep(Duration::from_millis(50));
+        folder.nudge().unwrap();
+        folder.stamp("used").unwrap();
+        assert_ne!(folder.nudged(), before.0);
+        assert!(used().unwrap() > before.1);
     }
 
     #[test]

@@ -96,7 +96,20 @@ impl Folder {
 
     /// Tell the link in the background that there is something new.
     pub fn nudge(&self) -> std::io::Result<()> {
-        std::fs::write(self.0.join("changed"), [])
+        self.stamp("changed")
+    }
+
+    /// Different after every nudge.
+    pub fn nudged(&self) -> Option<Vec<u8>> {
+        std::fs::read(self.0.join("changed")).ok()
+    }
+
+    /// Windows leaves the time of an empty file alone when it is written empty
+    /// again, so this always writes something new.
+    pub fn stamp(&self, name: &str) -> std::io::Result<()> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.unwrap_or_default().as_nanos();
+        std::fs::write(self.0.join(name), now.to_string())
     }
 
     fn marked(&self, kind: &str) -> BTreeSet<DeviceId> {

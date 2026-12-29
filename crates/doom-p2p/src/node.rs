@@ -134,10 +134,11 @@ impl Node {
             tokio::spawn(self.clone().ask_to_join());
         }
         while self.folder.path().join("key").exists() && !stop() {
-            let changed = self.folder.path().join("changed");
-            let mark = (changed.metadata().and_then(|m| m.modified()).ok(), {
-                self.folder.team().len() + self.folder.removed().len()
-            });
+            let mark = (
+                self.folder.nudged(),
+                self.folder.team().len(),
+                self.folder.removed().len(),
+            );
             if seen.as_ref() != Some(&mark) {
                 let folder = self.folder.clone();
                 let latest = tokio::task::spawn_blocking(move || folder.settle()).await?;
