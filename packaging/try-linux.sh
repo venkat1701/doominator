@@ -34,7 +34,13 @@ case $said in *"moved \`sign_in\`"*) ;; *) echo "said: $said"; exit 1 ;; esac
 git init -q --bare /tmp/shared && git remote add origin /tmp/shared && git push -q origin main
 minor=$(git version | cut -d . -f 2)
 if [ "$minor" -ge 29 ]; then
-    doom join --name Maya >/dev/null
+    doom invite --name Maya | grep -q 'doom1-'
+    # The link in the background writes this once it runs.
+    for try in 1 2 3 4 5 6 7 8 9 10; do [ -f .git/doom/status ] || sleep 1; done
+    [ -f .git/doom/status ] || { echo "the background link did not start"; exit 1; }
+    doom sync --json >/dev/null
+    doom leave >/dev/null
+    doom join --through-git --name Maya >/dev/null
     doom sync --json >/dev/null
 fi
 . /etc/os-release
