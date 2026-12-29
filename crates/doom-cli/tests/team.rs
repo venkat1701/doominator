@@ -403,3 +403,29 @@ fn merged_work_no_longer_counts_as_touching() {
     assert_eq!(touching.as_array().unwrap().len(), 1, "{touching}");
     assert_eq!(touching[0]["path"], "new.py");
 }
+
+#[test]
+fn a_file_replaced_by_a_folder_does_not_stop_sharing() {
+    let t = team();
+    write(&t.arjun, "notes.txt", "x");
+    git(&t.arjun, &["add", "."]);
+    git(&t.arjun, &["commit", "-qm", "notes"]);
+    std::fs::remove_file(t.arjun.join("notes.txt")).unwrap();
+    std::fs::create_dir(t.arjun.join("notes.txt")).unwrap();
+    write(&t.arjun, "notes.txt/keep.py", "def keep():\n    return 1\n");
+    assert_eq!(sync(&t.arjun)["fresh"], true);
+    let touching = sync(&t.maya)["people"][0]["touching"].to_string();
+    assert!(touching.contains("keep.py"), "{touching}");
+}
+
+#[test]
+fn a_remembered_answer_still_says_when_the_remote_is_gone() {
+    let t = team();
+    sync(&t.arjun);
+    sync(&t.maya);
+    assert_eq!(sync(&t.maya)["fresh"], true);
+    git(&t.maya, &["remote", "set-url", "origin", "/nowhere"]);
+    let now = sync(&t.maya);
+    assert_eq!(now["fresh"], false);
+    assert_eq!(now["people"][0]["who"], "Arjun");
+}

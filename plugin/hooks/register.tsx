@@ -33,12 +33,14 @@ const SYNC_EVERY_MS = 30 * 1000
 // Turns doominator may start by itself in one session, to protect usage limits.
 const MOST_TURNS = 12
 const SAY = 'say'
-const MOST_BRANCHES = 10
-const RECENT_DAYS = 14
 const FETCH_EVERY_MS = 3 * 60 * 1000
 const EDITS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 
-type Check = { code: number; text: string }
+// What `doom branches` prints for each one, plus its text for the chat.
+type Branch = Pick<Person, 'branch' | 'who' | 'at' | 'lines'> & {
+  state: 'clear' | 'clash' | 'unknown'
+  text: string
+}
 
 const clashesIn = (list: readonly Person[]): Clash[] =>
   list
@@ -76,57 +78,19 @@ const count = (list: readonly Clash[]) => {
   return `${total} clash${total === 1 ? '' : 'es'}`
 }
 
-// The lines under "Clashes with ...", without the "Worth knowing" ones.
-const clashLines = (text: string) => {
-  const lines = text.split('\n')
-  const end = lines.findIndex(line => line.startsWith('Worth knowing'))
-  return lines
-    .slice(1, end < 0 ? undefined : end)
-    .filter(line => line.startsWith('  '))
-    .map(line => line.trim())
-}
-
 const git = async ($: EngineInterface, ...args: string[]) => {
   const ran = await $.process.run(['git', ...args])
   return ran.exitCode === 0 ? ran.stdout.trim() : ''
 }
 
-const check = async ($: EngineInterface, branch: string): Promise<Check> => {
+const check = async ($: EngineInterface, branch: string) => {
   const ran = await $.process.run([
     `${$.plugin.root}/bin/doom`,
     'clash',
     '--',
     branch,
   ])
-  return { code: ran.exitCode, text: (ran.stdout || ran.stderr).trim() }
-}
-
-// Teammates' branches: pushed lately, not merged here, and not this one.
-const branches = async ($: EngineInterface) => {
-  const mine = await git($, 'branch', '--show-current')
-  const listed = await git(
-    $,
-    'for-each-ref',
-    '--no-merged=HEAD',
-    '--sort=-committerdate',
-    '--format=%(committerdate:unix)%09%(refname:short)%09%(symref)%09%(authorname)',
-    'refs/remotes',
-  )
-  const oldest = (await $.clock.now()) / 1000 - RECENT_DAYS * 86400
-  return listed
-    .split('\n')
-    .map(line => line.split('\t'))
-    .filter(([at, name, link]) => name && !link && Number(at) > oldest)
-    .map(([at, name, , who]) => ({
-      at: Number(at),
-      branch: name as string,
-      // A name comes from someone else's commit, so it must stay plain text.
-      who: (who ?? '').replace(/\p{C}/gu, '').slice(0, 40) || (name as string),
-    }))
-    .filter(
-      ({ branch }) => !mine || branch.slice(branch.indexOf('/') + 1) !== mine,
-    )
-    .slice(0, MOST_BRANCHES)
+  return (ran.stdout || ran.stderr).trim()
 }
 
 const connected = (now: Team | null): Person[] =>
@@ -203,26 +167,23 @@ const wake = async ($: EngineInterface) => {
   }
 }
 
-const refresh = async ($: EngineInterface) => {
+// Compares with every recent branch. `synced` is a check of connected teammates
+// already on its way, so the two run side by side.
+const refresh = async ($: EngineInterface, synced?: Promise<unknown>) => {
+  const ran = await $.process.run([`${$.plugin.root}/bin/doom`, 'branches'])
+  await synced
   const others = connected(await read($, team))
-  const found = (await branches($)).filter(
-    ({ who }) => !others.some(one => one.who === who),
-  )
-  const names = found.map(one => one.branch)
-  const checks = await Promise.all(names.map(name => check($, name)))
-  const list = found.map((one, i): Person => {
-    const { code = 2, text = '' } = checks[i] ?? {}
-    return {
-      ...one,
-      state: code === 0 ? 'clear' : code === 1 ? 'clash' : 'unknown',
-      lines: code === 1 ? clashLines(text) : [],
-    }
-  })
-  list.push(...others)
+  const found = (
+    ran.exitCode === 0 ? (JSON.parse(ran.stdout) as Branch[]) : []
+  ).filter(({ who }) => !others.some(one => one.who === who))
+  const list: Person[] = [
+    ...found.map(({ text: _, ...one }) => one),
+    ...others,
+  ]
   const rank = { clash: 0, talking: 1, agreed: 2, unknown: 3, clear: 4 }
   list.sort((a, b) => rank[a.state] - rank[b.state] || b.at - a.at)
   await update($, people, () => list)
-  return { names, checks }
+  return found
 }
 
 // Gets teammates' latest pushes. It can never ask for a password: with nobody
@@ -277,19 +238,23 @@ const news = async ($: EngineInterface) => {
 }
 
 // A check that fails must never get in the way of someone's work.
-const quietly = ($: EngineInterface) => refresh($).catch(() => undefined)
+const quietly = ($: EngineInterface, synced?: Promise<unknown>) =>
+  refresh($, synced).catch(() => undefined)
 
 const fetchQuietly = async ($: EngineInterface) => {
   await fetchLatest($).catch(() => false)
   await quietly($)
 }
 
+// Whether this project is connected. If not, there was nothing to do.
 const syncQuietly = async ($: EngineInterface) => {
-  if (await syncTeam($, false).catch(() => null)) {
-    await quietly($)
-    void tellPage($, true)
-    await wake($).catch(() => undefined)
+  if (!(await syncTeam($, false).catch(() => null))) {
+    return false
   }
+  await quietly($)
+  void tellPage($, true)
+  await wake($).catch(() => undefined)
+  return true
 }
 
 export const register: Register = (on, options) => {
@@ -362,10 +327,9 @@ export const register: Register = (on, options) => {
     if (!EDITS.includes(e.tool) || ran.deny !== undefined || ran.isError) {
       return ran
     }
-    if (await read($, team)) {
-      await syncTeam($, true).catch(() => null)
-    }
-    await quietly($)
+    // Claude waits for this, so both checks run at once.
+    const isJoined = await read($, team)
+    await quietly($, isJoined ? syncTeam($, true).catch(() => null) : undefined)
     const notes = [
       await news($).catch(() => undefined),
       await nextTodo($).catch(() => undefined),
@@ -380,7 +344,9 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     await countTurn($, done.usage).catch(() => undefined)
     void tellPage($)
-    void quietly($).then(() => syncQuietly($))
+    void syncQuietly($).then(async isJoined => {
+      if (!isJoined) await quietly($)
+    })
     return done
   })
 
@@ -433,26 +399,26 @@ export const register: Register = (on, options) => {
       ? ''
       : "\n\nCouldn't fetch, so this uses what was fetched before."
     if (branch) {
-      return { text: (await check($, branch)).text + stale }
+      return { text: (await check($, branch)) + stale }
     }
-    const { names, checks } = await refresh($)
+    const found = await refresh($)
     const panel = await $.ui.open({ id: PANE, title: 'doom' })
     const others = connected(await read($, team))
-    if (panel.isPlaced && names.length + others.length > 0) {
+    if (panel.isPlaced && found.length + others.length > 0) {
       const list = clashesIn(await read($, people))
       const said = list.length > 0 ? count(list) : 'No clashes'
       return { text: `${said}. The doom panel has the details.${stale}` }
     }
-    if (names.length + others.length === 0) {
+    if (found.length + others.length === 0) {
       return {
         text: `No teammate has a recent unmerged branch here. To check a certain one: /doom their-branch${stale}`,
       }
     }
-    const loud = checks.filter(one => one.code !== 0).map(one => one.text)
+    const loud = found.filter(one => one.state !== 'clear').map(one => one.text)
     for (const one of others.filter(({ state }) => state !== 'clear')) {
       loud.push([`${one.who}: ${STATE[one.state]}`, ...one.lines].join('\n  '))
     }
-    const quiet = names.filter((_, i) => checks[i]?.code === 0)
+    const quiet = found.filter(one => one.state === 'clear').map(one => one.branch)
     quiet.push(
       ...others.filter(one => one.state === 'clear').map(one => one.who),
     )

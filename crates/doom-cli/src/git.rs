@@ -1,12 +1,21 @@
 //! Reads a repository through the `git` program. It never changes your files,
 //! branches or index; only `share` and `fetch_team` touch doominator's own refs.
+//!
+//! Starting a program costs more than most of the questions asked here, so one
+//! `git cat-file` stays open to read every object.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
 use std::ffi::OsString;
-use std::io::{Read, Write};
-use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::fmt::Write as _;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use tempfile::TempDir;
+
+/// A changed file larger than this is left as it was: reading it again after
+/// every edit would cost more than comparing it could tell.
+const MAX_FILE: u64 = 10_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -30,33 +39,82 @@ pub enum Error {
     Io(#[from] std::io::Error),
 }
 
-/// A file as it was, and as one side left it. `None` where it does not exist.
+/// A file that differs between two trees: its contents by id, `None` where it
+/// does not exist or is not a plain file.
 pub struct Edit {
     pub path: String,
     pub before: Option<String>,
     pub after: Option<String>,
+    pub deleted: bool,
+}
+
+/// The working copy as it is now, without reading any file.
+pub struct Work {
+    pub head: String,
+    pub branch: Option<String>,
+    /// Everything that may differ from HEAD, tracked or not.
+    files: Vec<String>,
+    /// Changes whenever HEAD or one of those files does.
+    pub mark: String,
+}
+
+/// A name in the repository and what it points at.
+pub struct Ref {
+    pub name: String,
+    pub commit: String,
+    pub at: i64,
+    pub tree: String,
+    pub parent: String,
+    pub author: String,
+    /// What follows the first line of the commit message.
+    pub note: String,
+    pub is_link: bool,
 }
 
 pub struct Repo {
     root: PathBuf,
+    git_dir: PathBuf,
     /// New objects go here instead of into the repository.
     scratch: TempDir,
     objects: PathBuf,
+    reader: RefCell<Option<Reader>>,
+}
+
+struct Reader {
+    child: Child,
+    ask: ChildStdin,
+    answer: BufReader<ChildStdout>,
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 impl Repo {
     pub fn open() -> Result<Self, Error> {
-        let ask = |args: &[&str]| -> Result<PathBuf, Error> {
-            let out = Command::new("git").arg("rev-parse").args(args).output()?;
-            if !out.status.success() {
-                return Err(Error::NoRepository);
-            }
-            Ok(text(&out.stdout).trim_end_matches('\n').into())
+        let out = Command::new("git")
+            .args(["rev-parse", "--path-format=absolute", "--git-path"])
+            .args(["objects", "--absolute-git-dir", "--show-toplevel"])
+            .output()?;
+        let found = text(&out.stdout);
+        let mut lines = found.trim_end_matches('\n').splitn(3, '\n');
+        let (true, Some(objects), Some(git_dir), Some(root)) = (
+            out.status.success(),
+            lines.next(),
+            lines.next(),
+            lines.next(),
+        ) else {
+            return Err(Error::NoRepository);
         };
         let repo = Self {
-            root: ask(&["--show-toplevel"])?,
+            root: root.into(),
+            git_dir: git_dir.into(),
             scratch: tempfile::tempdir()?,
-            objects: ask(&["--path-format=absolute", "--git-path", "objects"])?,
+            objects: objects.into(),
+            reader: RefCell::new(None),
         };
         std::fs::create_dir(repo.scratch.path().join("objects"))?;
         Ok(repo)
@@ -72,32 +130,120 @@ impl Repo {
         Ok(text(&out.stdout).trim().to_owned())
     }
 
-    /// The files as they are now, committed or not, as a temporary commit.
-    pub fn working_tree(&self) -> Result<String, Error> {
-        let head = self.commit("HEAD")?;
-        let index = self.scratch.path().join("index");
-        let real = self.run(&["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
-        // Starting from the real index saves reading unchanged files again.
-        match std::fs::copy(real.trim_end_matches('\n'), &index) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
+    /// What may have changed since HEAD, from one look at the file system.
+    pub fn work(&self) -> Result<Work, Error> {
+        let args = ["status", "--porcelain=v2", "--branch", "-z"];
+        let more = ["--untracked-files=all", "--no-renames"];
+        let out = self.git().args(args).args(more).output()?;
+        if !out.status.success() {
+            return Err(Error::Git(text(&out.stderr)));
         }
-        let run = |args: &[&str]| {
-            let out = self.git().env("GIT_INDEX_FILE", &index).args(args).output();
-            checked(out?)
-        };
-        run(&["add", "--all"])?;
-        let tree = run(&["write-tree"])?;
-        let commit = run(&["commit-tree", tree.trim(), "-p", &head, "-m", "now"])?;
-        Ok(commit.trim().to_owned())
+        let mut head = String::new();
+        let mut branch = None;
+        let mut files = vec![];
+        for entry in list(&out.stdout) {
+            // The path follows a fixed number of fields.
+            let fields = match entry.as_bytes()[0] {
+                b'1' => 9,
+                b'u' => 11,
+                b'?' => 2,
+                _ => {
+                    if let Some(id) = entry.strip_prefix("# branch.oid ") {
+                        id.clone_into(&mut head);
+                    }
+                    if let Some(name) = entry.strip_prefix("# branch.head ") {
+                        branch = (name != "(detached)").then(|| name.to_owned());
+                    }
+                    continue;
+                }
+            };
+            // An untracked folder with its own repository ends in a slash.
+            if let Some(path) = entry.splitn(fields, ' ').nth(fields - 1)
+                && !path.ends_with('/')
+            {
+                files.push(path.to_owned());
+            }
+        }
+        if head.is_empty() || head.starts_with('(') {
+            return Err(Error::Unknown("HEAD".into()));
+        }
+        files.sort_unstable();
+        files.dedup();
+        let mut seen = head.clone();
+        for path in &files {
+            let _ = match self.root.join(path).symlink_metadata() {
+                Ok(m) => write!(
+                    seen,
+                    "\0{path}\0{} {} {} {}.{} {}.{}",
+                    m.ino(),
+                    m.mode(),
+                    m.size(),
+                    m.mtime(),
+                    m.mtime_nsec(),
+                    m.ctime(),
+                    m.ctime_nsec()
+                ),
+                Err(_) => write!(seen, "\0{path}\0gone"),
+            };
+        }
+        let mark = blake3::hash(seen.as_bytes()).to_hex().to_string();
+        Ok(Work {
+            head,
+            branch,
+            files,
+            mark,
+        })
     }
 
-    pub fn common_start(&self, one: &str, two: &str) -> Result<String, Error> {
-        let out = self.git().args(["merge-base", one, two]).output()?;
-        match text(&out.stdout).trim() {
-            "" => Err(Error::NoCommonHistory),
-            base => Ok(base.to_owned()),
+    /// HEAD plus the changed files `wanted` accepts, as a tree.
+    pub fn tree(&self, work: &Work, wanted: impl Fn(&str) -> bool) -> Result<String, Error> {
+        let files = work.files.iter().filter(|path| {
+            let size = self
+                .root
+                .join(path)
+                .symlink_metadata()
+                .map_or(0, |m| m.len());
+            wanted(path) && size <= MAX_FILE
+        });
+        // A file can also be gone because a folder took its place.
+        let (there, gone): (Vec<&String>, Vec<&String>) = files.partition(|path| {
+            let found = self.root.join(path).symlink_metadata();
+            found.is_ok_and(|m| !m.is_dir() || self.root.join(path).join(".git").exists())
+        });
+        if there.is_empty() && gone.is_empty() {
+            return self.tree_of(&work.head);
         }
+        let index = self.scratch.path().join("index");
+        let git = |args: &[&str]| {
+            let mut git = self.git();
+            git.env("GIT_INDEX_FILE", &index).args(args);
+            git
+        };
+        checked(git(&["read-tree", &work.head]).output()?)?;
+        for (how, paths) in [("--force-remove", gone), ("--replace", there)] {
+            if !paths.is_empty() {
+                let paths = paths.iter().fold(String::new(), |all, p| all + p + "\0");
+                let args = ["update-index", "--add", "--remove", how, "-z", "--stdin"];
+                feed(&mut git(&args), paths.as_bytes())?;
+            }
+        }
+        Ok(checked(git(&["write-tree"]).output()?)?.trim().to_owned())
+    }
+
+    /// Where two commits parted. More than one after they merged back and forth.
+    pub fn starts(&self, one: &str, two: &str) -> Result<Vec<String>, Error> {
+        if one == two {
+            return Ok(vec![one.to_owned()]);
+        }
+        let out = self
+            .git()
+            .args(["merge-base", "--all", one, two])
+            .output()?;
+        let found: Vec<String> = text(&out.stdout).lines().map(str::to_owned).collect();
+        if found.is_empty() {
+            return Err(Error::NoCommonHistory);
+        }
+        Ok(found)
     }
 
     /// The files git itself could not merge. Nothing is written to the repository.
@@ -115,6 +261,17 @@ impl Repo {
             Some(1) => {
                 // The first entry is the merged tree.
                 let mut files = list(&out.stdout).split_off(1);
+                // A file whose name became a folder is listed as `name~commit`.
+                // That commit is new each time, and would make an old clash
+                // look like a new one.
+                for file in &mut files {
+                    if let Some((name, side)) = file.rsplit_once('~')
+                        && (side == one || side == two)
+                    {
+                        *file = name.to_owned();
+                    }
+                }
+                files.sort_unstable();
                 files.dedup();
                 Ok(files)
             }
@@ -122,92 +279,103 @@ impl Repo {
         }
     }
 
-    /// The source files that differ between two commits. Skips binary files.
-    pub fn edits(&self, from: &str, to: &str) -> Result<Vec<Edit>, Error> {
-        let args = [
-            "diff-tree",
-            "-r",
-            "-z",
-            "--no-renames",
-            "--no-commit-id",
-            from,
-            to,
-        ];
-        let out = self.git().args(args).output()?;
-        if !out.status.success() {
-            return Err(Error::Git(text(&out.stderr)));
+    /// The files that differ in each pair of trees.
+    pub fn edits(&self, pairs: &[(String, String)]) -> Result<Vec<Vec<Edit>>, Error> {
+        if pairs.is_empty() {
+            return Ok(vec![]);
         }
-        let fields = list(&out.stdout);
-        // Each file is `:mode mode id id status`, then its path.
-        let found: Vec<(String, Option<String>, Option<String>)> = fields
-            .as_chunks()
-            .0
+        let ask = pairs
             .iter()
-            .map(|[entry, path]| {
-                let parts: Vec<&str> = entry.trim_start_matches(':').split(' ').collect();
-                let blob = |mode: usize, id: usize| {
-                    let file = parts.get(mode).is_some_and(|m| m.starts_with("100"));
-                    file.then(|| parts.get(id).map(|id| (*id).to_owned()))
-                        .flatten()
-                };
-                (path.clone(), blob(0, 2), blob(1, 3))
-            })
-            .collect();
-        let wanted = found.iter().flat_map(|(_, a, b)| [a, b]).flatten();
-        let contents = self.read(wanted.cloned().collect())?;
-        let get = |id: Option<String>| id.and_then(|id| contents.get(&id).cloned());
-        Ok(found
-            .into_iter()
-            .map(|(path, before, after)| Edit {
+            .fold(String::new(), |all, (a, b)| all + a + " " + b + "\n");
+        let mut git = self.git();
+        git.args(["diff-tree", "--stdin", "-r", "-z", "--no-renames"]);
+        let out = feed(&mut git, ask.as_bytes())?;
+        let mut all: Vec<Vec<Edit>> = vec![];
+        let mut fields = list(&out).into_iter();
+        // Each file is `:mode mode id id status`, then its path. The first one
+        // in each pair follows a line with the two trees.
+        while let Some(entry) = fields.next() {
+            let mut entry = entry.as_str();
+            while let Some((_, rest)) = entry.split_once('\n').filter(|_| !entry.starts_with(':')) {
+                all.push(vec![]);
+                entry = rest;
+            }
+            let Some(entry) = entry.strip_prefix(':') else {
+                continue;
+            };
+            let parts: Vec<&str> = entry.split(' ').collect();
+            let (Some(path), Some(edits), &[was, is, before, after, how]) =
+                (fields.next(), all.last_mut(), &parts[..])
+            else {
+                return Err(Error::Git("an unexpected list of changes".into()));
+            };
+            let blob = |mode: &str, id: &str| mode.starts_with("100").then(|| id.to_owned());
+            edits.push(Edit {
                 path,
-                before: get(before),
-                after: get(after),
-            })
-            .collect())
+                before: blob(was, before),
+                after: blob(is, after),
+                deleted: how == "D",
+            });
+        }
+        if all.len() != pairs.len() {
+            return Err(Error::Git("an incomplete list of changes".into()));
+        }
+        Ok(all)
     }
 
-    /// HEAD plus your changed source files, committed or not. Other changed files,
-    /// such as settings and secrets, are left out.
-    pub fn shared_tree(&self) -> Result<String, Error> {
-        let index = self.scratch.path().join("shared");
-        let run = |args: &[&str]| -> Result<Vec<u8>, Error> {
-            let out = self
+    /// Any object by id, or by `commit:path`.
+    pub fn object(&self, name: &str) -> Result<Option<Vec<u8>>, Error> {
+        let mut reader = self.reader.borrow_mut();
+        if reader.is_none() {
+            let mut child = self
                 .git()
-                .env("GIT_INDEX_FILE", &index)
-                .args(args)
-                .output()?;
-            if !out.status.success() {
-                return Err(Error::Git(text(&out.stderr)));
-            }
-            Ok(out.stdout)
-        };
-        run(&["read-tree", "HEAD"])?;
-        let changed = self
-            .git()
-            .args(["diff", "--name-only", "--no-renames", "-z", "HEAD"])
-            .output()?;
-        let new = self
-            .git()
-            .args(["ls-files", "--others", "--exclude-standard", "-z"])
-            .output()?;
-        let files: Vec<String> = [changed.stdout, new.stdout]
-            .iter()
-            .flat_map(|names| list(names))
-            .filter(|path| doom_map::reads(path))
-            .collect();
-        for some in files.chunks(200) {
-            let mut args = vec!["update-index", "--add", "--remove", "--"];
-            args.extend(some.iter().map(String::as_str));
-            run(&args)?;
+                .args(["cat-file", "--batch"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?;
+            *reader = Some(Reader {
+                ask: child.stdin.take().expect("stdin is piped"),
+                answer: BufReader::new(child.stdout.take().expect("stdout is piped")),
+                child,
+            });
         }
-        Ok(text(&run(&["write-tree"])?).trim().to_owned())
+        let reader = reader.as_mut().expect("just started");
+        writeln!(reader.ask, "{name}")?;
+        // The answer is `id type size`, a newline, the content and a newline.
+        let mut header = String::new();
+        reader.answer.read_line(&mut header)?;
+        let words: Vec<&str> = header.split_whitespace().collect();
+        let [_, _, size] = words[..] else {
+            return Ok(None);
+        };
+        let Ok(size) = size.parse::<usize>() else {
+            return Ok(None);
+        };
+        let mut content = vec![0; size + 1];
+        reader.answer.read_exact(&mut content)?;
+        content.pop();
+        Ok(Some(content))
+    }
+
+    /// A text file's content. Nothing for a binary one.
+    pub fn content(&self, id: Option<&str>) -> Result<Option<String>, Error> {
+        let found = id.map(|id| self.object(id)).transpose()?.flatten();
+        Ok(found.and_then(|bytes| String::from_utf8(bytes).ok()))
+    }
+
+    pub fn tree_of(&self, commit: &str) -> Result<String, Error> {
+        let found = text(&self.object(commit)?.unwrap_or_default());
+        let tree = found.lines().next().and_then(|l| l.strip_prefix("tree "));
+        tree.map(str::to_owned)
+            .ok_or_else(|| Error::Unknown(commit.to_owned()))
     }
 
     /// A commit holding one file.
     pub fn file_commit(&self, name: &str, content: &[u8]) -> Result<String, Error> {
-        let blob = self.feed(&["hash-object", "-w", "--stdin"], content)?;
+        let blob = self.ask(&["hash-object", "-w", "--stdin"], content)?;
         let entry = format!("100644 blob {}\t{name}\n", blob.trim());
-        let tree = self.feed(&["mktree"], entry.as_bytes())?;
+        let tree = self.ask(&["mktree"], entry.as_bytes())?;
         self.commit_tree(tree.trim(), None)
     }
 
@@ -232,47 +400,17 @@ impl Repo {
         Ok(self.run(&args)?.trim().to_owned())
     }
 
-    pub fn note(&self, commit: &str) -> Result<String, Error> {
-        Ok(self
-            .run(&["show", "-s", "--format=%b", commit])?
-            .trim()
-            .to_owned())
-    }
-
-    /// Where work leaves the project's main line, or `None` without one.
-    pub fn left_main(&self, side: &str) -> Option<String> {
-        let main = ["origin/HEAD", "origin/main", "origin/master"];
-        let main = main.iter().find_map(|name| self.commit(name).ok())?;
-        self.common_start(&main, side).ok()
-    }
-
-    pub fn root(&self) -> Result<String, Error> {
-        Ok(self
-            .run(&["rev-parse", "--show-toplevel"])?
-            .trim()
-            .to_owned())
-    }
-
-    fn feed(&self, args: &[&str], input: &[u8]) -> Result<String, Error> {
-        let mut child = self
-            .git()
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        child
-            .stdin
-            .take()
-            .expect("stdin is piped")
-            .write_all(input)?;
-        checked(child.wait_with_output()?)
+    fn ask(&self, args: &[&str], input: &[u8]) -> Result<String, Error> {
+        Ok(text(&feed(self.git().args(args), input)?))
     }
 
     /// A folder for doominator's own files, private to this working copy.
-    pub fn private_dir(&self) -> Result<PathBuf, Error> {
-        let dir = self.run(&["rev-parse", "--absolute-git-dir"])?;
-        Ok(PathBuf::from(dir.trim_end_matches('\n')).join("doom"))
+    pub fn private_dir(&self) -> PathBuf {
+        self.git_dir.join("doom")
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// The same for every copy of this project, wherever it was cloned from.
@@ -327,34 +465,32 @@ impl Repo {
         checked(silent(&mut fetch).output()?).map(|_| ())
     }
 
-    /// Each teammate device's latest: `(kind, device, commit, seconds)`.
-    pub fn team_refs(&self) -> Result<Vec<(String, String, String, i64)>, Error> {
-        let format = "--format=%(refname) %(objectname) %(committerdate:unix)";
-        let found = self.run(&["for-each-ref", format, "refs/doom-team"])?;
-        let parse = |line: &str| {
-            let mut words = line.split(' ');
-            let mut name = words
-                .next()?
-                .trim_start_matches("refs/doom-team/")
-                .split('/');
-            let (kind, device) = (name.next()?.to_owned(), name.next()?.to_owned());
-            Some((
-                kind,
-                device,
-                words.next()?.to_owned(),
-                words.next()?.parse().ok()?,
-            ))
+    /// Names that match `patterns`, with what they point at.
+    pub fn refs(&self, options: &[&str], patterns: &[&str]) -> Result<Vec<Ref>, Error> {
+        // Authors choose names and messages, so a zero byte ends each field.
+        let format = "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(tree)%00%(parent)%00%(authorname)%00%(symref)%00%(contents:body)%00";
+        let args = ["for-each-ref", format];
+        let found = self
+            .git()
+            .args(args)
+            .args(options)
+            .args(patterns)
+            .output()?;
+        let found = checked(found)?;
+        let fields: Vec<&str> = found.split('\0').collect();
+        let parse = |[name, commit, at, tree, parent, author, link, note]: &[&str; 8]| {
+            Some(Ref {
+                name: name.trim_start_matches('\n').to_owned(),
+                commit: (*commit).to_owned(),
+                at: at.parse().ok()?,
+                tree: (*tree).to_owned(),
+                parent: parent.split(' ').next().unwrap_or_default().to_owned(),
+                author: (*author).to_owned(),
+                note: note.trim().to_owned(),
+                is_link: !link.is_empty(),
+            })
         };
-        Ok(found.lines().filter_map(parse).collect())
-    }
-
-    pub fn file_at(&self, commit: &str, name: &str) -> Result<Vec<u8>, Error> {
-        let spec = format!("{commit}:{name}");
-        let out = self.git().args(["cat-file", "blob", &spec]).output()?;
-        if !out.status.success() {
-            return Err(Error::Git(text(&out.stderr)));
-        }
-        Ok(out.stdout)
+        Ok(fields.as_chunks().0.iter().filter_map(parse).collect())
     }
 
     /// Both sides' work merged into a new folder, or the files Git cannot merge.
@@ -379,42 +515,6 @@ impl Repo {
             )?;
         }
         Ok(Ok(copy))
-    }
-
-    fn read(&self, ids: Vec<String>) -> Result<BTreeMap<String, String>, Error> {
-        let mut child = self
-            .git()
-            .args(["cat-file", "--batch"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let mut input = child.stdin.take().expect("stdin is piped");
-        // Written from another thread, or both sides could wait on full pipes.
-        let request = ids.join("\n") + "\n";
-        let writer = std::thread::spawn(move || input.write_all(request.as_bytes()));
-        let mut output = vec![];
-        let mut pipe = child.stdout.take().expect("stdout is piped");
-        pipe.read_to_end(&mut output)?;
-        child.wait()?;
-        writer.join().expect("the writer does not panic")?;
-        let mut found = BTreeMap::new();
-        let mut rest = &output[..];
-        // Each answer is `id type size`, a newline, the content and a newline.
-        while let Some(end) = rest.iter().position(|&b| b == b'\n') {
-            let header = text(&rest[..end]);
-            rest = &rest[end + 1..];
-            let mut words = header.split(' ');
-            let (id, size) = (words.next(), words.nth(1).and_then(|n| n.parse().ok()));
-            let (Some(id), Some(size)) = (id, size) else {
-                continue;
-            };
-            let content = rest.get(..size).unwrap_or_default();
-            if let Ok(content) = std::str::from_utf8(content) {
-                found.insert(id.to_owned(), content.to_owned());
-            }
-            rest = rest.get(size + 1..).unwrap_or_default();
-        }
-        Ok(found)
     }
 
     fn git(&self) -> Command {
@@ -445,6 +545,28 @@ fn silent(git: &mut Command) -> &mut Command {
         .env("SSH_ASKPASS", "false")
         .env("SSH_ASKPASS_REQUIRE", "force")
         .stdin(Stdio::null())
+}
+
+/// Run `git` on `input`. Written from another thread, or both sides could wait
+/// on full pipes.
+fn feed(git: &mut Command, input: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut child = git
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut pipe = child.stdin.take().expect("stdin is piped");
+    let out = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || pipe.write_all(input));
+        let out = child.wait_with_output();
+        // When git stopped reading early, its own message says why.
+        let _ = writer.join().expect("the writer does not panic");
+        out
+    })?;
+    if !out.status.success() {
+        return Err(Error::Git(text(&out.stderr)));
+    }
+    Ok(out.stdout)
 }
 
 fn checked(out: Output) -> Result<String, Error> {

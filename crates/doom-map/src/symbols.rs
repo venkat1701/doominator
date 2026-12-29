@@ -1,6 +1,7 @@
 //! Reads a file into its named pieces.
 
 use crate::language::Language;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::{Node, Parser};
 
@@ -11,20 +12,43 @@ const MAX_SIZE: usize = 2 * 1024 * 1024;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Symbol {
     /// What its users can see: name, parameters, types, decorators.
-    pub shape: Vec<String>,
-    pub body: Vec<String>,
+    pub shape: Tokens,
+    pub body: Tokens,
     /// Every name mentioned in it.
     pub uses: BTreeSet<String>,
 }
 
+/// The words of some code, without the space between them. One piece of text
+/// for all of them, because a file has thousands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Tokens(String);
+
+impl Tokens {
+    fn push(&mut self, token: &str) {
+        self.0.push_str(token);
+        self.0.push('\0');
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.split_terminator('\0')
+    }
+}
+
 /// A place in the walk. Kept on the heap, so deep nesting cannot overflow the stack.
+#[derive(Clone, Copy)]
 struct Step<'t> {
     node: Node<'t>,
-    owner: String,
+    /// Where its named piece is in the list of those found.
+    owner: usize,
     in_shape: bool,
     /// The node inside the current definition where its shape ends.
     body: Option<usize>,
     look_for_definitions: bool,
+}
+
+thread_local! {
+    /// Kept, because making one costs as much as reading a small file.
+    static PARSER: RefCell<Parser> = RefCell::new(Parser::new());
 }
 
 /// `None` when the file is in a language this cannot read.
@@ -33,13 +57,17 @@ pub(crate) fn symbols(path: &str, source: &str) -> Option<BTreeMap<String, Symbo
     if source.len() > MAX_SIZE {
         return None;
     }
-    let mut parser = Parser::new();
-    parser.set_language(&language.grammar()).ok()?;
-    let tree = parser.parse(source, None)?;
-    let mut found: BTreeMap<String, Symbol> = BTreeMap::new();
+    let tree = PARSER.with_borrow_mut(|parser| {
+        parser.set_language(&language.grammar()).ok()?;
+        parser.parse(source, None)
+    })?;
+    // The first one is the code outside any named piece.
+    let mut found = vec![(String::new(), Symbol::default())];
+    let mut places = BTreeMap::new();
+    let mut cursor = tree.walk();
     let mut todo = vec![Step {
         node: tree.root_node(),
-        owner: String::new(),
+        owner: 0,
         in_shape: false,
         body: None,
         look_for_definitions: true,
@@ -66,10 +94,15 @@ pub(crate) fn symbols(path: &str, source: &str) -> Option<BTreeMap<String, Symbo
             step.in_shape = false;
         }
         if let Some(definition) = definition {
-            step.owner = match step.owner.as_str() {
+            let name = match found[step.owner].0.as_str() {
                 "" => definition.name,
                 outer => format!("{outer}.{}", definition.name),
             };
+            // The same name again adds to the same piece.
+            step.owner = *places.entry(name.clone()).or_insert_with(|| {
+                found.push((name, Symbol::default()));
+                found.len() - 1
+            });
             step.in_shape = true;
             step.look_for_definitions = definition.container;
             step.body = None;
@@ -83,15 +116,14 @@ pub(crate) fn symbols(path: &str, source: &str) -> Option<BTreeMap<String, Symbo
                     .or(value)
                     .map(|body| body.id());
             }
-            found.entry(step.owner.clone()).or_default();
         }
         if node.child_count() == 0 {
             let text = source[node.byte_range()].trim();
             if text.is_empty() {
                 continue;
             }
-            let symbol = found.entry(step.owner).or_default();
-            if node.kind().ends_with("identifier") {
+            let symbol = &mut found[step.owner].1;
+            if node.kind().ends_with("identifier") && !symbol.uses.contains(text) {
                 symbol.uses.insert(text.to_owned());
             }
             let place = if step.in_shape {
@@ -99,20 +131,18 @@ pub(crate) fn symbols(path: &str, source: &str) -> Option<BTreeMap<String, Symbo
             } else {
                 &mut symbol.body
             };
-            place.push(text.to_owned());
+            place.push(text);
             continue;
         }
-        let mut cursor = node.walk();
-        let children: Vec<Node> = node.children(&mut cursor).collect();
-        for child in children.into_iter().rev().chain(decorators) {
-            todo.push(Step {
-                node: child,
-                owner: step.owner.clone(),
-                in_shape: step.in_shape,
-                body: step.body,
-                look_for_definitions: step.look_for_definitions,
-            });
-        }
+        // The last one added is read first, so this puts them back in order.
+        let first = todo.len();
+        todo.extend(node.children(&mut cursor).map(|node| Step { node, ..step }));
+        todo[first..].reverse();
+        todo.extend(decorators.into_iter().map(|node| Step { node, ..step }));
     }
-    Some(found)
+    let outside = &found[0].1;
+    if *outside == Symbol::default() {
+        found.remove(0);
+    }
+    Some(found.into_iter().collect())
 }

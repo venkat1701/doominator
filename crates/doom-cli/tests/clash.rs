@@ -147,3 +147,57 @@ fn a_teammates_file_name_cannot_control_the_terminal() {
     assert_eq!(code, Some(1), "{text:?}");
     assert!(!text.contains('\u{1b}'), "{text:?}");
 }
+
+#[test]
+fn every_recent_branch_is_checked_except_ones_own() {
+    let dir = repo("check(user)", "check(user, 1)");
+    let path = dir.path();
+    let point = |name: &str, at: &str| {
+        git(
+            path,
+            &["update-ref", &format!("refs/remotes/origin/{name}"), at],
+        );
+    };
+    point("arjun", "theirs");
+    point("main", "theirs");
+    point("merged", "main");
+    let old = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    let made = Command::new("git")
+        .args(old)
+        .args(["commit-tree", "theirs^{tree}", "-p", "main", "-m", "old"])
+        .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+        .current_dir(path)
+        .output()
+        .unwrap();
+    point("ancient", String::from_utf8(made.stdout).unwrap().trim());
+    let list = || -> serde_json::Value {
+        let (code, text) = doom(path, &["branches"]);
+        assert_eq!(code, Some(0), "{text}");
+        serde_json::from_str(&text).unwrap()
+    };
+    let found = list();
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found[0]["branch"], "origin/arjun");
+    assert_eq!(found[0]["who"], "t");
+    assert_eq!(found[0]["state"], "clear");
+
+    // The answer is remembered, but never past a change, even one that keeps
+    // the file the same size.
+    edit(&dir, "check(user)", "check(user, 2)");
+    assert_eq!(list()[0]["lines"][0], "auth.py: you both change `sign_in`");
+    edit(&dir, "check(user)", "check(user, 1)");
+    assert_eq!(list()[0]["state"], "clear");
+    git(path, &["checkout", "-q", "auth.py"]);
+    assert_eq!(list()[0]["state"], "clear");
+}
+
+#[test]
+fn a_file_replaced_by_a_folder_can_be_compared_and_is_named_the_same_each_time() {
+    let dir = repo("check(user)", "check(user, 1)");
+    std::fs::remove_file(dir.path().join("auth.py")).unwrap();
+    std::fs::create_dir(dir.path().join("auth.py")).unwrap();
+    std::fs::write(dir.path().join("auth.py/new.txt"), "x").unwrap();
+    let (code, text) = doom(dir.path(), &["clash", "theirs"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(!text.contains('~'), "{text}");
+}
