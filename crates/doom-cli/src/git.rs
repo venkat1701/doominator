@@ -513,7 +513,16 @@ impl Repo {
         name.trim().to_owned()
     }
 
+    /// Where this project keeps its own objects.
+    pub fn objects(&self) -> &Path {
+        &self.objects
+    }
+
     fn remote(&self) -> Result<String, Error> {
+        // Linked directly: teammates' computers take the place of a remote.
+        if let Some(folder) = doom_p2p::Folder::at(&self.private_dir()) {
+            return Ok(folder.store().display().to_string());
+        }
         let names = self.run(&["remote"])?;
         let mut names = names.lines();
         let first = names.next().ok_or(Error::NoRemote)?;

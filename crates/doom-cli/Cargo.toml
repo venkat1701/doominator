@@ -13,6 +13,7 @@ clap.workspace = true
 blake3.workspace = true
 doom-core.workspace = true
 doom-map.workspace = true
+doom-p2p.workspace = true
 ed25519-dalek.workspace = true
 getrandom.workspace = true
 serde.workspace = true
@@ -20,6 +21,10 @@ serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tiny_http.workspace = true
+
+[dev-dependencies]
+iroh-relay.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

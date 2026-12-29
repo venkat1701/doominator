@@ -1,0 +1,136 @@
+//! Keeps one link running for each connected project while someone works on it.
+
+use crate::folder::{Folder, clean};
+use crate::{Res, Status};
+use std::fs::{File, TryLockError};
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+/// Every check from an open Claude session puts this off.
+const IDLE: Duration = Duration::from_secs(600);
+
+impl Folder {
+    fn lock(&self) -> Res<File> {
+        let path = self.path().join("running");
+        Ok(File::options().create(true).append(true).open(path)?)
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.lock()
+            .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+    }
+
+    /// What the link knows. Nothing when it is not running.
+    pub fn status(&self) -> Option<Status> {
+        self.is_running().then_some(())?;
+        serde_json::from_slice(&std::fs::read(self.path().join("status")).ok()?).ok()
+    }
+
+    /// Start the link unless it runs, and keep it going a while longer.
+    pub fn start(&self) -> Res<()> {
+        std::fs::write(self.path().join("used"), [])?;
+        if self.is_running() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(self.path().join("status"));
+        spawn(&std::env::current_exe()?, self.path())
+    }
+}
+
+#[cfg(unix)]
+fn spawn(program: &Path, dir: &Path) -> Res<()> {
+    use std::os::unix::process::CommandExt;
+    clean(&program.display().to_string())
+        .arg("link")
+        .arg(dir)
+        // Closing the terminal must not end it.
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    Ok(())
+}
+
+/// A program started the usual way would hold on to the pipes Claude Code
+/// reads from this one, and Claude Code would wait for it to end.
+#[cfg(windows)]
+fn spawn(program: &Path, dir: &Path) -> Res<()> {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let quoted = |path: &Path| path.display().to_string().replace('\'', "''");
+    let script = format!(
+        "Start-Process -WindowStyle Hidden -FilePath '{}' -ArgumentList 'link', '\"{}\"'",
+        quoted(program),
+        quoted(dir)
+    );
+    let ended = clean("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if ended.success() {
+        Ok(())
+    } else {
+        Err("could not start the link in the background".into())
+    }
+}
+
+/// Be the link, until nobody has needed it for a while.
+pub fn serve(dir: &Path) -> Res<()> {
+    let folder = Folder::at(dir).ok_or("this project is not linked directly")?;
+    let lock = folder.lock()?;
+    if lock.try_lock().is_err() {
+        return Ok(());
+    }
+    let program = std::env::current_exe()?;
+    let made = move || program.metadata().and_then(|about| about.modified()).ok();
+    let first = made();
+    let used = dir.join("used");
+    let is_idle = move || {
+        let at = used.metadata().and_then(|about| about.modified());
+        at.map_or(true, |at| at.elapsed().is_ok_and(|past| past > IDLE))
+    };
+    // After an update the next check starts the new version.
+    let stop = move || is_idle() || made() != first;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let ended = runtime.block_on(crate::run(folder, stop));
+    runtime.shutdown_timeout(Duration::from_secs(2));
+    ended
+}
+
+/// Join git's input and output to the link that started it.
+pub fn pipe() -> Res<()> {
+    let to = std::env::var("DOOM_PIPE")?;
+    let (address, password) = to.split_once(' ').ok_or("no address")?;
+    let mut link = TcpStream::connect(address)?;
+    link.set_nodelay(true)?;
+    link.write_all(password.as_bytes())?;
+    let mut up = link.try_clone()?;
+    std::thread::spawn(move || {
+        let _ = pass(&mut std::io::stdin().lock(), &mut up);
+        let _ = up.shutdown(Shutdown::Write);
+    });
+    pass(&mut link, &mut std::io::stdout().lock())
+}
+
+/// Passes on each part as it comes, since the other side may wait for it.
+fn pass(from: &mut impl Read, to: &mut impl Write) -> Res<()> {
+    let mut part = vec![0; 64 * 1024];
+    loop {
+        let size = from.read(&mut part)?;
+        if size == 0 {
+            return Ok(());
+        }
+        to.write_all(&part[..size])?;
+        to.flush()?;
+    }
+}

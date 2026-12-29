@@ -6,6 +6,7 @@
 
 use crate::cache::{Cache, Key, save_for_good};
 use crate::compare::{Comparison, Snapshot};
+use crate::direct;
 use crate::doing::{Doing, first_line, looks_secret};
 use crate::git::{Error, Ref, Repo, Work};
 use crate::line;
@@ -16,6 +17,7 @@ use doom_core::log::Log;
 use doom_core::state::State as Facts;
 use doom_core::talk::{State, Talk, messages, talks};
 use doom_map::{Clash, Effect, Level};
+use doom_p2p::Folder;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
@@ -320,13 +322,27 @@ pub fn decide(mut space: Space, id: &str, agree: bool) -> Result<String, Error> 
     .into())
 }
 
+/// What everyone who has ever connected calls themselves.
+pub fn names(repo: Repo) -> Result<BTreeMap<DeviceId, String>, Error> {
+    let mut space = Space::open(repo)?;
+    space.load(&space.refs()?)?;
+    Ok(space.names)
+}
+
 pub fn leave(space: &Space) -> Result<String, Error> {
     let me = hex(&space.me().0);
+    let direct = Folder::at(&space.dir);
     space
         .repo
         .share(&[(format!("refs/doom/work/{me}"), None)])?;
     space.cache.clear();
+    if let Some(folder) = &direct {
+        direct::say_goodbye(folder);
+    }
     std::fs::remove_dir_all(&space.dir)?;
+    if direct.is_some() {
+        return Ok("Disconnected. Teammates who are here now no longer have your work; anyone who is away keeps what they last got. Messages already sent stay.\n".into());
+    }
     Ok("Disconnected. Your work is off the remote; messages already sent stay.\n".into())
 }
 
@@ -339,12 +355,21 @@ pub fn sync(
     if let Some((by, paths)) = read {
         space.learn(by, &paths)?;
     }
-    let fresh = !local && space.share().and_then(|()| space.repo.fetch_team()).is_ok();
+    let direct = Folder::at(&space.dir);
+    if let Some(folder) = direct.as_ref().filter(|_| !local) {
+        folder.start().map_err(direct::refused)?;
+    }
+    let links = direct.as_ref().map(direct::links);
+    let fresh = !local
+        && space.share().and_then(|()| space.repo.fetch_team()).is_ok()
+        && links.as_ref().is_none_or(|links| links.online);
     let refs = space.refs()?;
     let key = space.situation(&refs)?;
     let print = |found: String| {
         let mut found: serde_json::Value = serde_json::from_str(&found).ok()?;
         found["fresh"] = fresh.into();
+        // What changes by the minute stays out of what is saved.
+        found["direct"] = serde_json::to_value(&links).ok()?;
         Some(format!("{found}\n"))
     };
     if json && let Some(known) = space.cache.get("team", &key).and_then(print) {
@@ -356,7 +381,7 @@ pub fn sync(
         let text = serde_json::to_string(&report).expect("plain data always encodes");
         // Reporting can note what this agent was told, which counts too.
         space.cache.put("team", &space.situation(&refs)?, &text);
-        return Ok(text + "\n");
+        return Ok(print(text).expect("it was just written"));
     }
     let mut text = String::new();
     for one in &report.people {
@@ -373,7 +398,7 @@ pub fn sync(
         text.push_str("Nobody else is connected yet.\n");
     }
     if !fresh && !local {
-        text.push_str("Could not reach the remote, so this may be out of date.\n");
+        text.push_str("Could not reach the team, so this may be out of date.\n");
     }
     Ok(text)
 }
@@ -810,7 +835,11 @@ impl Space {
             return Ok(());
         }
         self.repo.share(&refs)?;
-        save_for_good(&sent, now.join("\n").as_bytes())
+        save_for_good(&sent, now.join("\n").as_bytes())?;
+        if let Some(folder) = Folder::at(&self.dir) {
+            folder.nudge()?;
+        }
+        Ok(())
     }
 
     /// Connected teammates with recent work, compared with mine.

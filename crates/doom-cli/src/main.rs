@@ -3,6 +3,7 @@
 mod branches;
 mod cache;
 mod compare;
+mod direct;
 mod doing;
 mod git;
 mod launch;
@@ -41,14 +42,40 @@ enum Task {
         #[arg(long)]
         mine: Option<String>,
     },
-    /// Connect this repository to your team, through the remote you share.
+    /// Start a team for this project, and get a link to send to teammates.
     ///
-    /// Your changed source files, committed or not, become visible to anyone
-    /// who can read that remote, along with your name and your agent's messages
-    /// to other agents. So is the first line of each task you give Claude, which
-    /// `doom doing` can change or hide, and the names of code files your agent
-    /// has read, which hiding also hides. Other changed files are never shared.
+    /// Your computers connect to each other directly and everything between
+    /// them is encrypted. Nothing is put on GitHub or in any remote. Nobody
+    /// gets in with the link until you approve them.
+    Invite {
+        /// The name teammates see. Your Git name if left out.
+        #[arg(long)]
+        name: Option<String>,
+        /// Your team's own relay, for when two computers can't reach each
+        /// other. iroh's free public ones if left out, which are for trying
+        /// this out.
+        #[arg(long)]
+        relay: Option<String>,
+    },
+    /// Let in someone who used your link, by name or code.
+    Approve { who: String },
+    /// Take someone out of the team, by name or code.
+    Remove { who: String },
+    /// Connect this project to your team, with the link a teammate sent you.
+    ///
+    /// The team can then see your changed source files, committed or not, your
+    /// name and your agent's messages to other agents. So is the first line of
+    /// each task you give Claude, which `doom doing` can change or hide, and the
+    /// names of code files your agent has read, which hiding also hides. Other
+    /// changed files are never shared.
     Join {
+        /// What `doom invite` printed for them.
+        #[arg(required_unless_present = "through_git")]
+        link: Option<String>,
+        /// Share through the project's Git remote instead. Anyone who can read
+        /// the remote can then see all of this.
+        #[arg(long, conflicts_with = "link")]
+        through_git: bool,
         /// The name teammates see. Your Git name if left out.
         #[arg(long)]
         name: Option<String>,
@@ -127,7 +154,13 @@ enum Task {
         #[arg(long, hide = true, requires = "text")]
         typed: bool,
     },
-    /// Stop sharing, and take your shared work off the remote.
+    /// Keep the link to teammates' computers. Started when it is needed.
+    #[command(hide = true)]
+    Link { dir: PathBuf },
+    /// Joins git to that link.
+    #[command(hide = true)]
+    Pipe,
+    /// Stop sharing, and take back your shared work.
     Leave,
     /// Share your latest work, get everyone else's, and say what needs doing.
     Sync {
@@ -238,7 +271,23 @@ fn run(task: Task) -> Result<ExitCode, Error> {
         Task::Agree { id } => done(own::decide(&id, true)?),
         Task::Decline { id } => done(own::decide(&id, false)?),
         Task::Forget { id } => done(own::forget(&id)?),
-        Task::Join { name } => done(team::join(name)?),
+        Task::Invite { name, relay } => done(direct::invite(name, relay.as_deref())?),
+        Task::Approve { who } => done(direct::approve(&who)?),
+        Task::Remove { who } => done(direct::remove(&who)?),
+        Task::Join {
+            link: Some(link),
+            name,
+            ..
+        } => done(direct::join(&link, name)?),
+        Task::Join { name, .. } => done(team::join(name)?),
+        Task::Link { dir } => {
+            doom_p2p::serve(&dir).map_err(direct::refused)?;
+            done(String::new())
+        }
+        Task::Pipe => {
+            doom_p2p::pipe().map_err(direct::refused)?;
+            done(String::new())
+        }
         Task::Doing {
             text,
             hide,

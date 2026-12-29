@@ -413,15 +413,15 @@ const link = (name, icon, title, more = '', isCall = false) => {
   b.setAttribute('aria-current', view === name); return b
 }
 const drawList = () => {
-  const open = unanswered(), need = agents.filter(a => kind(a) === 'ask').length + open
+  const open = unanswered(), need = agents.filter(a => kind(a) === 'ask').length + open + callers()
   document.title = need ? `(${need}) doom` : 'doom'
   const groups = [['ask', 'Needs you'], ['busy', 'Working'], ['idle', 'Ready']]
   const twins = a => agents.filter(b => b.project === a.project).length > 1
-  once('list', [chosen, view, open, own?.memory.length, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
+  once('list', [chosen, view, open, callers(), own?.memory.length, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
     const held = document.activeElement?.dataset?.id
     $('nav').replaceChildren(
       el('div', { className: 'brand name' }, dots('doom', 32), 'doom', el('span', need ? { className: 'count need', textContent: `${need} need${need > 1 ? '' : 's'} you` } : { className: 'count', textContent: agents.some(a => kind(a) === 'busy') ? `${agents.filter(a => kind(a) === 'busy').length} working` : 'All quiet' })),
-      link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', crowd()) : '',
+      link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', callers() ? `${callers()} to let in` : crowd(), callers()) : '',
       link('memory', 'told', 'Memory', open ? `${open} to answer` : '', open),
       ...groups.flatMap(([k, name]) => {
         const some = agents.filter(a => kind(a) === k)
@@ -439,6 +439,7 @@ const drawList = () => {
 // are open in it.
 const shared = () => [...new Map(agents.filter(a => a.people).map(a => [a.root ?? a.path, a])).values()]
 const crowd = () => { const n = new Set(shared().flatMap(a => a.people.map(p => p.who))).size; return n === 1 ? '1 teammate' : `${n} teammates` }
+const callers = () => shared().reduce((n, a) => n + (a.direct?.asking.length ?? 0), 0)
 const WITH = { people: 'You both decide', clash: 'Clash, being looked at', waiting: 'Agents are talking', agreed: 'Agents agreed', clear: 'Clear' }
 const touch = list => {
   return el('span', { className: 'touch' }, ...list.slice(0, 2).map(t => el('span', { className: 'file', title: [t.path, ...t.names].join('\n') }, el('code', { textContent: t.path.split('/').at(-1) }), t.names.join(', '))),
@@ -566,22 +567,26 @@ const drawTeam = () => {
   const teams = shared(), used = key => agents.filter(b => (b.root ?? b.path) === key).map(b => b.spent ?? { turns: 0, tokens: 0 })
   $('header h1').textContent = 'Team'; $('header p').textContent = 'How everyone’s agents are working together'
   if (editing && document.activeElement?.matches('#board input')) return
-  once('board', ['team', editing, teams.map(a => [a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path)])], () => {
+  once('board', ['team', editing, teams.map(a => [a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path), a.direct])], () => {
     const board = $('#board'), held = document.activeElement?.closest('#board')?.contains(document.activeElement) && document.activeElement.dataset.key, order = ['people', 'clash', 'waiting', 'agreed', 'clear']
     board.replaceChildren(...teams.flatMap(a => {
       const spent = used(a.root ?? a.path), turns = spent.reduce((n, s) => n + s.turns, 0), tokens = spent.reduce((n, s) => n + s.tokens, 0)
       const { links, link, key } = team(a)
-      return [el('h2', { className: 'name', textContent: a.project }), a.people.length ? drawMap(a) : null, drawHow(a),
+      return [el('h2', { className: 'name', textContent: a.project }),
+        ...(a.direct?.asking ?? []).map(one => { const say = what => act(() => call('/api/memory', { id: a.id, act: what, what: one.code }))
+          return el('div', { className: 'memo yours', style: 'margin-bottom:12px' }, el('p', {}, el('span', { className: 'small', textContent: `Code ${one.code}. Check that it is the one they see.` }), `${one.who} asks to join this project’s team`),
+            el('button', { className: 'solid', textContent: 'Let them in', onclick: () => say('approve') }), el('button', { className: 'plain', textContent: 'Decline', onclick: () => say('remove') })) }),
+        a.people.length ? drawMap(a) : null, drawHow(a),
         el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'You' }), el('br'), el('span', { className: 'small', textContent: `as ${a.me}` })), mine(a), touch(a.touching ?? []), ''),
         ...[...a.people].sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state)).map(p => {
           const own = links.find(l => l.between.includes(a.device) && l.between.includes(p.device))
           const row = el(own ? 'button' : 'div', { className: `one ${p.state}`, onclick: own ? () => { pick(a, own); $('#board').scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' }) } : null }, dots(p.state === 'people' ? 'ask' : p.state === 'clear' ? 'idle' : 'pair', 32),
-            el('span', {}, el('span', { className: 'name', textContent: p.who }), el('br'), el('span', { className: 'small', textContent: ago(p.at * 1000) === 'now' ? 'just now' : `${ago(p.at * 1000)} ago` })),
+            el('span', {}, el('span', { className: 'name', textContent: p.who }), el('br'), el('span', { className: 'small', textContent: (a.direct && !a.direct.people[p.device]?.online ? 'Away, last change ' : '') + (ago(p.at * 1000) === 'now' ? 'just now' : `${ago(p.at * 1000)} ago`) })),
             el('span', { className: p.doing ? 'task' : 'none', textContent: p.doing ?? 'No task shared' }), touch(p.touching ?? []), el('span', { className: 'with', textContent: WITH[p.state] }))
           if (own) { row.setAttribute('aria-pressed', own === link); row.dataset.key = `row ${key(own)}` }
           return row
         }),
-        a.people.length ? null : el('p', { className: 'small', textContent: 'Nobody else has joined this project yet.' }),
+        a.people.length ? null : el('p', { className: 'small', textContent: a.direct ? 'Nobody else is in yet. To invite someone, type /doom invite in Claude Code.' : 'Nobody else has joined this project yet.' }),
         el('p', { className: 'small spent', textContent: turns ? `Doominator started ${turns} turn${turns > 1 ? 's' : ''} here to settle things, using ${tokens.toLocaleString()} tokens.` : 'Doominator has used no tokens here.' })].filter(Boolean)
     }))
     board.querySelectorAll('.map').forEach(placeTies)

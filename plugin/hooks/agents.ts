@@ -232,6 +232,7 @@ async function report($: EngineInterface) {
     items: items(await $.session.messages()),
     me: now?.me ?? null,
     people: now?.people ?? null,
+    direct: now?.direct ?? null,
     root: now?.root ?? null,
     device: now?.device ?? null,
     links: now?.links ?? [],
