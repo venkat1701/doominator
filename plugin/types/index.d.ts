@@ -54,6 +54,13 @@ export type Team = {
   doing: { text: string | null; hidden: boolean; held: boolean }
   touching: Touch[]
   fresh: boolean
+  /** Set when teammates' computers connect to each other directly. */
+  direct?: {
+    online: boolean
+    /** By device. */
+    people: Record<string, { online: boolean; direct: boolean }>
+    asking: { who: string; code: string }[]
+  } | null
   people: {
     who: string
     device: string

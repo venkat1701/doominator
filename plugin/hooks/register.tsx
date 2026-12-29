@@ -364,6 +364,14 @@ const fetchQuietly = async ($: EngineInterface) => {
 
 // Agreeing is a person's to do, so it never goes to Claude.
 const askPerson = async ($: EngineInterface) => {
+  const asking = (await read($, team))?.direct?.asking ?? []
+  const newest = await once($, asking.map(({ code }) => `join:${code}`))
+  const caller = asking.find(({ code }) => newest.includes(`join:${code}`))
+  if (caller) {
+    await $.ui.toast(
+      `${caller.who} asks to join this project's team, with code ${caller.code}. If that is the code they see: /doom approve ${caller.code}`,
+    )
+  }
   const open = (await allMemory($)).filter(({ state }) => state === 'yours')
   const fresh = await once($, open.map(({ id }) => `ask:${id}`))
   const first = open.find(({ id }) => fresh.includes(`ask:${id}`))
@@ -394,7 +402,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'doom',
       description:
-        "See clashes with teammates. Also: join, leave, talk, ask NAME QUESTION, memory, remember TEXT, note TEXT (only for you), or a branch",
+        "See clashes with teammates. Also: invite, join LINK, approve NAME, remove NAME, leave, talk, ask NAME QUESTION, memory, remember TEXT, note TEXT (only for you), or a branch",
     })
     await $.tool.register({
       name: SAY,
@@ -575,9 +583,21 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'doom' }, async ($, e) => {
     const branch = e.args.trim()
-    if (['join', 'leave', 'hide', 'show'].includes(branch)) {
+    const [first = '', ...after] = branch.split(/\s+/)
+    const isTeam =
+      ['invite', 'join', 'leave', 'hide', 'show'].includes(branch) ||
+      (['join', 'approve', 'remove'].includes(first) && after.length > 0)
+    if (isTeam) {
+      // A name can have spaces, so the rest is one word.
+      const rest = after.join(' ')
       const words =
-        branch === 'hide' || branch === 'show' ? ['doing', `--${branch}`] : [branch]
+        branch === 'hide' || branch === 'show'
+          ? ['doing', `--${branch}`]
+          : rest === '--through-git'
+            ? [first, rest]
+            : rest
+              ? [first, '--', rest]
+              : [first]
       const ran = await $.process.run([program($.plugin.root), ...words])
       // The next check starts Claude if needed: a command can't start a turn.
       if (await syncTeam($, false).catch(() => null)) await quietly($)
@@ -618,7 +638,7 @@ export const register: Register = (on, options) => {
         return {
           text: names.length
             ? `Say who to ask: ${names.join(', ')}. For example: /doom ask ${names[0]} is this still used?`
-            : 'Nobody is connected yet. Start with /doom join.',
+            : 'Nobody is connected yet. Start with /doom invite.',
         }
       }
       const ran = await $.process.run([

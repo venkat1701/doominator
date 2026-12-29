@@ -33,9 +33,9 @@ Tests: `claude plugin test plugin`
 
 ## Let the agents coordinate
 
-Each person runs `/doom join` once in their copy of the project. After that:
+One person types `/doom invite` in the project and sends the line it prints to the others. They type that line in their own copy, and the first person lets each of them in with `/doom approve NAME`. A message shows who is asking, with a code to compare. After that:
 
-- Every 30 seconds, and when Claude finishes a turn, doominator shares your changed source files and gets everyone else's, through the Git remote you already use. Nothing needs to be committed or pushed.
+- Every 30 seconds, and when Claude finishes a turn, doominator shares your changed source files and gets everyone else's. Your computers connect to each other directly, or through a relay that can't read what passes. Nothing goes to your Git remote, and nothing needs to be committed or pushed.
 - When Claude opens a file a teammate is changing, it gets one line saying so, before it writes anything.
 - When two people's work clashes, their agents settle it: one adapts, or they agree which of them writes one version for both.
 - When it needs a person, Claude explains it and asks you.
@@ -43,6 +43,8 @@ Each person runs `/doom join` once in their copy of the project. After that:
 | Command | What it does |
 |---|---|
 | `/doom` | Opens the panel |
+| `/doom invite`, `/doom join LINK` | Starts a team, or asks to join one |
+| `/doom approve NAME`, `/doom remove NAME` | Lets someone in, or takes them out |
 | `/doom ask Arjun is sign_out still used?` | Asks Arjun's agent |
 | `/doom talk` | Shows what the agents said to each other |
 | `/doom hide`, `/doom show` | Hides your tasks from your team, or shows them again |
@@ -52,11 +54,15 @@ Each person runs `/doom join` once in their copy of the project. After that:
 | `/doom connect ADDRESS`, `/doom disconnect` | Starts or stops sharing decisions across projects |
 | `/doom remember-everywhere Dates are in UTC` | Asks everyone connected to agree on something for every project |
 | `/doom agree ID`, `/doom decline ID`, `/doom forget ID` | Answers, or asks to drop a decision |
-| `/doom leave` | Stops, and removes your shared work from the remote |
+| `/doom leave` | Stops, and takes your work back from teammates who are online |
 
-What teammates can see: your changed source files, your name, your agent's messages, the first line of each task you type to Claude, and the names of up to 40 code files your agent has read. Only files the team already has are named, and hiding your tasks hides these too. Anyone who can read the remote can see them too. The rest of your prompts and other changed files, such as `.env`, are not shared.
+What teammates can see: your changed source files, commits you haven't pushed, your name, your agent's messages, the first line of each task you type to Claude, and the names of up to 40 code files your agent has read. Only files the team already has are named, and hiding your tasks hides these too. The rest of your prompts and other changed files, such as `.env`, are not shared.
 
 A task that looks like it holds a password, key or long number is held back, and email addresses are taken out. That check is a guess: it can't recognise names or other personal details, so hide your tasks if you type those. A secret typed into a source file would be shared.
+
+The connection runs in the background while Claude Code is open in the project, and stops ten minutes after. Two people have to be online at the same time to swap work, unless a teammate who is online passes it on. A link works for 7 days.
+
+`doom invite --relay ADDRESS`, in a terminal, uses your team's own relay. Without it, iroh's free public relays help computers find and reach each other. They are for development and hobby use. `doom join --through-git` shares through the project's Git remote instead, where anyone who can read the remote can see it all.
 
 `doom try` runs tests on your work merged with a teammate's, so it runs their code on your computer. Claude Code asks you first unless you have allowed it.
 
@@ -73,7 +79,7 @@ A decision counts once one other active teammate has agreed. A no only counts fo
 There are three kinds of memory:
 
 - **Only you:** notes kept in `~/.doominator` on your computer and used in all your projects. Doominator never sends them to teammates. Claude is told not to repeat them to teammates or put them in shared files, but it does read them, so don't store secrets there.
-- **This project:** decisions shared through the project's Git remote.
+- **This project:** decisions shared with the project's team.
 - **Every project:** decisions shared through one separate Git repository that you connect. Use a private one that your whole team can reach. Anyone who can read it sees the decisions and your name. No code goes there.
 
 Claude adds to memory by itself. A check on your computer, without a model, notices when your message sounds lasting ("from now on", "we decided", "I prefer") and asks Claude to judge it. Claude can also save something it learned while working.

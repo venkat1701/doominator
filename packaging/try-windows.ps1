@@ -45,5 +45,13 @@ Set-Content admin.py "from auth import sign_in`n`ndef admin():`n    return sign_
 $said = doom clash theirs | Out-String
 $said
 Assert 'it finds the clash' ($LASTEXITCODE -eq 1 -and $said -like '*moved*sign_in*')
+
+$said = doom invite --name Maya | Out-String
+Assert 'it makes an invite' ($LASTEXITCODE -eq 0 -and $said -like '*doom1-*')
+# The link in the background writes this once it runs.
+foreach ($try in 1..30) { if (-not (Test-Path .git\doom\status)) { Start-Sleep 1 } }
+Assert 'the background link runs' (Test-Path .git\doom\status)
+doom leave | Out-Null
+Assert 'it leaves' ($LASTEXITCODE -eq 0 -and -not (Test-Path .git\doom))
 Stop-Process $server
 exit 0
