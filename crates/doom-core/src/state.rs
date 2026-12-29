@@ -82,29 +82,39 @@ impl State {
             }
             found
         };
-        let awaiting = |id: &EventId| -> BTreeSet<DeviceId> { versions[id].2 - &agreed_by[id] };
+        let others = |id: &EventId| {
+            let (author, _, needs, _) = &versions[id];
+            needs.iter().copied().filter(move |who| who != author)
+        };
+        let settled = |id: &EventId| {
+            others(id).next().is_none() || others(id).any(|who| agreed_by[id].contains(&who))
+        };
         let replaced: BTreeSet<EventId> = versions
             .keys()
-            .filter(|id| awaiting(id).is_empty())
+            .filter(|id| settled(id))
             .flat_map(&history)
             .collect();
-        for (&id, &(author, replaces, needs, text)) in
+        for (&id, &(author, replaces, _, text)) in
             versions.iter().filter(|(id, _)| !replaced.contains(id))
         {
+            let settled = settled(&id);
+            let no = |who: &DeviceId| declined.contains(&(id, *who));
+            let awaiting: BTreeSet<DeviceId> = if settled {
+                BTreeSet::new()
+            } else {
+                others(&id).filter(|who| !no(who)).collect()
+            };
+            if !settled && (no(&author) || awaiting.is_empty()) {
+                continue;
+            }
             let version = Version {
                 author,
                 text: text.clone(),
                 replaces: replaces.clone(),
                 agreed: agreed_by[&id].clone(),
-                awaiting: awaiting(&id),
+                awaiting,
             };
-            // Only someone who was asked, or the author, can stop it, and only
-            // before everyone has agreed.
-            let no = |who: &DeviceId| declined.contains(&(id, *who));
-            if !version.awaiting.is_empty() && (no(&author) || needs.iter().any(no)) {
-                continue;
-            }
-            let place = if version.awaiting.is_empty() {
+            let place = if settled {
                 &mut self.memory
             } else {
                 &mut self.proposals
@@ -261,18 +271,40 @@ mod tests {
     }
 
     #[test]
-    fn someone_who_was_asked_can_stop_a_proposal() {
+    fn one_yes_from_someone_asked_is_enough() {
+        let mut log = Log::new(SPACE);
+        let id = add(&mut log, 0, memory(&[], &[1, 2], "use cents")).id();
+        assert_eq!(State::of(&log).proposals[&id].awaiting.len(), 2);
+        add(&mut log, 0, Payload::Approve { version: id });
+        add(&mut log, 3, Payload::Approve { version: id });
+        assert!(
+            State::of(&log).memory.is_empty(),
+            "neither the author nor someone who was not asked can settle it"
+        );
+        add(&mut log, 2, Payload::Approve { version: id });
+        let state = State::of(&log);
+        assert!(state.memory[&id].awaiting.is_empty() && state.proposals.is_empty());
+    }
+
+    #[test]
+    fn a_no_leaves_it_to_the_others_who_were_asked() {
         let mut log = Log::new(SPACE);
         let id = add(&mut log, 0, memory(&[], &[1, 2], "use cents")).id();
         add(&mut log, 3, Payload::Decline { version: id });
-        assert_eq!(State::of(&log).proposals.len(), 1, "nobody asked them");
         add(&mut log, 1, Payload::Decline { version: id });
-        assert!(State::of(&log).proposals.is_empty());
-        // It is too late once everyone has agreed.
-        let id = add(&mut log, 0, memory(&[], &[1], "use euros")).id();
-        add(&mut log, 1, Payload::Approve { version: id });
-        add(&mut log, 1, Payload::Decline { version: id });
-        assert!(State::of(&log).memory.contains_key(&id));
+        let left = State::of(&log).proposals[&id].awaiting.clone();
+        assert_eq!(left, BTreeSet::from([device(2)]));
+        let mut both = log.clone();
+        add(&mut log, 2, Payload::Decline { version: id });
+        assert_eq!(State::of(&log), State::default(), "nobody is left to agree");
+        add(&mut both, 2, Payload::Approve { version: id });
+        assert!(State::of(&both).memory.contains_key(&id));
+        // The author can take it back only before that.
+        add(&mut both, 0, Payload::Decline { version: id });
+        assert!(State::of(&both).memory.contains_key(&id));
+        let id = add(&mut both, 0, memory(&[], &[1], "use euros")).id();
+        add(&mut both, 0, Payload::Decline { version: id });
+        assert!(State::of(&both).proposals.is_empty());
     }
 
     #[test]

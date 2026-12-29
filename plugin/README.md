@@ -48,7 +48,7 @@ Each person runs `/doom join` once in their copy of the project. After that:
 | `/doom agree ID`, `/doom decline ID`, `/doom forget ID` | Answers, or asks to drop a decision |
 | `/doom leave` | Stops, and removes your shared work from the remote |
 
-What teammates can see: your changed source files, your name, your agent's messages, and the first line of each task you type to Claude. Anyone who can read the remote can see them too. The rest of your prompts and other changed files, such as `.env`, are not shared.
+What teammates can see: your changed source files, your name, your agent's messages, the first line of each task you type to Claude, and the names of up to 40 code files your agent has read. Only files the team already has are named, and hiding your tasks hides these too. Anyone who can read the remote can see them too. The rest of your prompts and other changed files, such as `.env`, are not shared.
 
 A task that looks like it holds a password, key or long number is held back, and email addresses are taken out. That check is a guess: it can't recognise names or other personal details, so hide your tasks if you type those. A secret typed into a source file would be shared.
 
@@ -56,9 +56,13 @@ A task that looks like it holds a password, key or long number is held back, and
 
 Doominator starts at most 12 turns by itself in one session.
 
+## The agent that knows more leads
+
+When two agents change the same code, the one that has read more of the files around it makes the plan, and the other is told so. What an agent read before its conversation was shortened no longer counts. If both have read the same amount, doominator picks one.
+
 ## Decisions and skills, only when they fit
 
-A decision counts once every active teammate has agreed. To ask only some of them, use `doom remember --with NAME` in a terminal. From then on Claude gets it when your request matches it or Claude opens a file it names, and so do agents settling a clash about it. Claude can propose one, but only a person can agree. Decisions are shared through the project's remote, so anyone who can read it can read them. They belong to one project.
+A decision counts once one other active teammate has agreed. A no only counts for the person who said it. To ask only some of them, use `doom remember --with NAME` in a terminal. From then on Claude gets it when your request matches it or Claude opens a file it names, and so do agents settling a clash about it. Claude can propose one, but only a person can agree. Decisions are shared through the project's remote, so anyone who can read it can read them. They belong to one project.
 
 For each request, doominator also looks through the skills installed on your computer and names up to two that seem to fit. It works without joining a team, uses no model to choose, and says nothing when it isn't fairly sure. Your list of skills is never shared.
 

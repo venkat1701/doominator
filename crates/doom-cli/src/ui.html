@@ -477,10 +477,12 @@ const drawHow = a => {
   const isShort = l.state === 'settled' && !l.said.some(s => s.act === 'proposes')
   const steps = isShort ? ['Spotted', 'Adapted', 'Settled'] : ['Spotted', 'Talking', l.state === 'people' ? 'People decide' : 'Agreed', 'Written', 'Settled']
   const now = isShort ? 2 : { clash: 0, waiting: 1, people: 2, agreed: 2, written: 3, settled: 4 }[l.state]
+  const [most, least] = [...(l.opened ?? [0, 0])].sort((x, y) => y - x), best = most > least && l.between[l.opened.indexOf(most)]
   const says = { clash: 'Doominator spotted this without using tokens. The agents settle it next.', waiting: `Waiting for ${its(l.turn).replace('Your', 'your')} to answer.`, agreed: `${its(l.turn)} writes one version for both.`,
     written: `${its(l.turn)} has written it. ${its(other(l.turn))} checks it and takes out the old copy.`, people: `The agents stopped here, because this is for ${pair.replace('You', 'you')} to decide.`, settled: 'Their work no longer clashes.'.replace('Their', isMine ? 'Your' : 'Their') }[l.state]
   const who = isMine && a.people.find(p => p.device === other(a.device))
   return el('section', { className: 'how', ariaLabel: `${pair}, step by step` }, el('h2', { className: 'name', style: 'margin:0', textContent: pair }), el('p', { textContent: says }),
+    best && l.state !== 'settled' ? el('p', { className: 'small', textContent: `${its(best)} knows this code best: it has read ${most} file${most > 1 ? 's' : ''} around it, the other ${least || 'none'}.` }) : null,
     el('ol', { className: 'track' }, ...steps.map((t, i) => el('li', { className: `${i < now ? 'past' : i === now ? 'now' : ''}${i === now && l.isYours ? ' call' : ''}`, textContent: t }))),
     ...(who ? who.clashes.map(t => el('p', {}, ...inline(t))) : l.about.map(t => { const [path, name] = t.split('#'); return el('p', {}, name ? 'Both need ' : 'Both change ', el('code', { textContent: name || path }), name ? ` in ${path}` : '') })),
     l.said.length ? el('div', { className: 'talk' }, ...l.said.map(s => el('p', { className: s.from === l.between[0] ? 'right' : '' }, el('span', { className: 'small', textContent: `${its(s.from)} ${s.act === 'done' ? 'is done' : s.act}` }), ...inline(s.text)))) : null,
@@ -494,7 +496,7 @@ const drawMemory = a => {
   return el('section', { className: 'memory' }, el('h2', { className: 'name', style: 'margin:0', textContent: 'What the team decided' }),
     el('p', { className: 'small', textContent: 'Everyone’s Claude gets these when they fit the task.' }),
     ...list.map(m => el('div', { className: `memo ${m.state}` },
-      el('p', {}, m.state === 'agreed' ? null : el('span', { className: 'small', textContent: m.state === 'yours' ? `${m.who} asks the team to ${m.forget ? 'forget this' : 'agree'}` : `Waiting for ${m.waiting.join(', ')}${m.forget ? ' to forget this' : ''}` }), ...inline(m.text)),
+      el('p', {}, m.state === 'agreed' ? null : el('span', { className: 'small', textContent: m.state === 'yours' ? `${m.who} asks the team to ${m.forget ? 'forget this' : 'agree'}` : `Waiting for ${m.waiting.join(' or ')}${m.forget ? ' to forget this' : ''}` }), ...inline(m.text)),
       ...(m.state === 'yours' ? [el('button', { className: 'solid', textContent: 'Agree', onclick: () => tell('agree', m.id) }), el('button', { className: 'plain', textContent: 'Decline', onclick: () => tell('decline', m.id) })]
         : m.state === 'agreed' && !list.some(o => o.forget && o.text === m.text) ? [el('button', { className: 'link', style: 'margin:0', textContent: 'Forget', onclick: () => tell('forget', m.id) })] : []))),
     el('form', { className: 'share', onsubmit: async e => { e.preventDefault(); if (input.value.trim() && await tell('remember', input.value)) input.value = '' } }, input, el('button', { className: 'plain', textContent: 'Propose' })))

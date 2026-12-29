@@ -50,10 +50,24 @@ async function post($: EngineInterface, path: string, body: object) {
 let asked = 0
 let answered = 0
 
+// Files this conversation holds, the latest last. Teammates' agents use how many
+// there are to tell who knows a piece of code best.
+let known: string[] = []
+const MOST_KNOWN = 40
+export const learn = (path: unknown) => {
+  if (typeof path === 'string') {
+    known = [...known.filter(one => one !== path), path].slice(-MOST_KNOWN)
+  }
+}
+export const forget = () => {
+  known = []
+}
+
 export async function syncTeam($: EngineInterface, isLocal: boolean) {
+  const by = await $.session.id().catch(() => undefined)
   const turn = ++asked
   const ran = await $.process.run(
-    [`${$.plugin.root}/bin/doom`, 'sync', '--json', ...(isLocal ? ['--local'] : [])],
+    [`${$.plugin.root}/bin/doom`, 'sync', '--json', ...(isLocal ? ['--local'] : []), ...(by ? [`--by=${by}`, ...known.map(path => `--read=${path}`)] : [])],
     { timeoutMs: 40_000 },
   )
   const now = ran.exitCode === 0 ? (JSON.parse(ran.stdout) as Team) : null
