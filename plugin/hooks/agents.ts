@@ -6,7 +6,7 @@ import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 import type { Spent, Team } from '../types'
 
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
-  shape: 'team-1',
+  shape: 'team-2',
 })
 
 const spent = atom(
@@ -170,6 +170,8 @@ async function report($: EngineInterface) {
     me: now?.me ?? null,
     people: now?.people ?? null,
     root: now?.root ?? null,
+    device: now?.device ?? null,
+    links: now?.links ?? [],
     doing: now?.doing ?? null,
     touching: now?.touching ?? [],
     spent: await read($, spent),

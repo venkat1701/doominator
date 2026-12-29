@@ -28,6 +28,10 @@ const RECENT_SECONDS: i64 = 14 * 86_400;
 const MAX_TEXT: usize = 2_000;
 const MOST_FILES: usize = 40;
 const MOST_NAMES: usize = 6;
+/// How many teammates are also compared with each other. The work grows with
+/// the square of this.
+const MOST_MET: usize = 12;
+const MOST_SAID: usize = 8;
 /// The project's main line: the first of these that exists.
 const MAIN: [&str; 3] = ["origin/HEAD", "origin/main", "origin/master"];
 
@@ -53,6 +57,7 @@ pub enum Word {
 #[derive(Serialize)]
 struct Report {
     me: String,
+    device: String,
     /// The project's folder, to match the paths in `touching`.
     root: String,
     /// What this person's team sees them working on.
@@ -61,6 +66,8 @@ struct Report {
     /// Whether the remote could be reached.
     fresh: bool,
     people: Vec<Person>,
+    /// Every two people whose work meets, or did.
+    links: Vec<Link>,
     todo: Vec<Todo>,
 }
 
@@ -77,6 +84,26 @@ struct Person {
     plan: Option<String>,
     /// The latest messages between the two agents, oldest first.
     said: Vec<String>,
+}
+
+/// How two people's agents are getting on, whoever they are.
+#[derive(Serialize)]
+struct Link {
+    between: [String; 2],
+    /// `clash`, `waiting`, `agreed`, `written`, `people` or `settled`.
+    state: &'static str,
+    /// Whose move it is, or who writes the shared code.
+    turn: Option<String>,
+    /// What clashes, as `path#name`.
+    about: Vec<String>,
+    said: Vec<Said>,
+}
+
+#[derive(Serialize)]
+struct Said {
+    from: String,
+    act: &'static str,
+    text: String,
 }
 
 /// A file someone is changing, and the named pieces in it.
@@ -118,6 +145,8 @@ struct View {
     mine: Snapshot,
     touching: Vec<Touch>,
     peers: Vec<Peer>,
+    /// What clashes between two teammates.
+    others: Vec<(DeviceId, DeviceId, BTreeSet<String>)>,
 }
 
 struct Peer {
@@ -587,8 +616,42 @@ impl Space {
             })
             .collect();
         let all = Comparison::new(&self.repo);
-        let others: Vec<&Snapshot> = team.iter().map(|(.., theirs)| theirs).collect();
-        all.prepare(&mine, &others, main);
+        // Two teammates' clashes change only when one of them does, so my own
+        // edits never make this slower.
+        let every = Key::new();
+        let known = self.cache.get("others", &every).unwrap_or_default();
+        let mut known: BTreeMap<String, BTreeSet<String>> =
+            serde_json::from_str(&known).unwrap_or_default();
+        let mut latest: Vec<_> = team.iter().collect();
+        latest.sort_by_key(|(_, _, team, _)| std::cmp::Reverse(team.at));
+        latest.truncate(MOST_MET);
+        let mut meetings: Vec<_> = team.iter().map(|(.., theirs)| (&mine, theirs)).collect();
+        let mut met = vec![];
+        for (at, (one, _, a, first)) in latest.iter().enumerate() {
+            for (two, _, b, second) in &latest[at + 1..] {
+                let id = format!("{} {}", a.commit, b.commit);
+                if !known.contains_key(&id) {
+                    meetings.push((first, second));
+                }
+                met.push((id, *one, *two, first, second));
+            }
+        }
+        all.prepare(&meetings, main);
+        let mut others = vec![];
+        let mut now = BTreeMap::new();
+        for (id, one, two, first, second) in met {
+            let about = match known.remove(&id) {
+                Some(about) => about,
+                None => match all.find(first, second) {
+                    Ok((found, conflicts)) => about(&found, conflicts),
+                    Err(_) => continue,
+                },
+            };
+            others.push((one, two, about.clone()));
+            now.insert(id, about);
+        }
+        let now = serde_json::to_string(&now).expect("plain data always encodes");
+        self.cache.put("others", &every, &now);
         let mut peers = vec![];
         for (device, who, team, theirs) in &team {
             // One teammate on an unrelated history must not hide the others.
@@ -596,18 +659,14 @@ impl Space {
                 continue;
             };
             found.retain(|c| c.level == Level::Clash);
-            let mut about: BTreeSet<String> = found
-                .iter()
-                .map(|c| plain(&format!("{}#{}", c.path, c.name), 300))
-                .collect();
             let mut lines: Vec<String> = found.iter().map(|c| plain(&line(c), 500)).collect();
-            for file in conflicts {
-                if !found.iter().any(|c| c.path == file) {
-                    let file = plain(&file, 300);
+            for file in &conflicts {
+                if !found.iter().any(|c| c.path == *file) {
+                    let file = plain(file, 300);
                     lines.push(format!("{file}: Git cannot merge your edits"));
-                    about.insert(file);
                 }
             }
+            let about = about(&found, conflicts);
             peers.push(Peer {
                 device: *device,
                 who: (*who).clone(),
@@ -630,6 +689,7 @@ impl Space {
             touching: Self::touched(&all, main, &mine),
             mine,
             peers,
+            others,
         })
     }
 
@@ -737,7 +797,7 @@ impl Space {
             let said = self.said(peer);
             people.push(Person {
                 who: peer.who.clone(),
-                device: hex(&peer.device.0)[..8].to_owned(),
+                device: short(peer.device),
                 at: peer.at,
                 doing: peer.doing.clone(),
                 touching: peer.touching.clone(),
@@ -747,7 +807,15 @@ impl Space {
                 said: said[said.len().saturating_sub(4)..].to_vec(),
             });
         }
+        let mine = view.peers.iter();
+        let mine = mine.map(|peer| (self.me(), peer.device, peer.about.clone()));
+        let links = mine
+            .chain(view.others)
+            .filter_map(|(one, two, about)| self.link(one, two, about, &all))
+            .collect();
         Report {
+            links,
+            device: short(self.me()),
             me: self.names.get(&self.me()).cloned().unwrap_or_default(),
             root: self.repo.root().display().to_string(),
             doing: self.doing(),
@@ -756,6 +824,76 @@ impl Space {
             people,
             todo,
         }
+    }
+
+    /// How two agents are getting on, from what they said and what still
+    /// clashes. Nothing when their work never met.
+    fn link(
+        &self,
+        one: DeviceId,
+        two: DeviceId,
+        about: BTreeSet<String>,
+        all: &[Talk],
+    ) -> Option<Link> {
+        let with = || {
+            let with = all.iter().rev().filter(|t| t.between(one, two));
+            with.filter(|t| t.state != State::Replaced)
+        };
+        let waiting = with().find(|t| matches!(t.state, State::Waiting(_)));
+        let talk = waiting.or_else(|| with().find(|t| touches(t, &about)));
+        let (state, turn) = match talk {
+            None if about.is_empty() => {
+                with().next()?;
+                ("settled", None)
+            }
+            None => ("clash", None),
+            Some(talk) => match talk.state {
+                State::Waiting(device) => ("waiting", Some(device)),
+                State::People => ("people", None),
+                // Agreeing on one file says nothing about another.
+                _ if !files(&about).is_subset(&files(&talk.about)) => ("clash", None),
+                _ => {
+                    let agreed = with().find(|t| touches(t, &about) && t.writer.is_some());
+                    let writer = agreed.and_then(|t| t.writer);
+                    let done = agreed.is_some_and(|agreed| {
+                        with()
+                            .take_while(|t| t.last != agreed.last)
+                            .any(|t| t.writer.is_none() && Some(t.from) == writer)
+                    });
+                    match writer {
+                        None => ("clash", None),
+                        Some(_) if done => ("written", writer),
+                        Some(_) => ("agreed", writer),
+                    }
+                }
+            },
+        };
+        let said = messages(&self.log);
+        let said: Vec<Said> = said
+            .iter()
+            .filter(|m| [(one, two), (two, one)].contains(&(m.from, m.to)))
+            .map(|m| Said {
+                from: short(m.from),
+                act: match m.act {
+                    Act::Tell => "done",
+                    Act::Propose { .. } => "proposes",
+                    Act::Accept(_) => "agrees",
+                    Act::Counter { .. } => "suggests instead",
+                    Act::Ask => "asks",
+                    Act::Answer(_) => "answers",
+                    Act::People(_) => "leaves it to the people",
+                },
+                text: plain(m.text, MAX_TEXT),
+            })
+            .collect();
+        let from = said.len().saturating_sub(MOST_SAID);
+        Some(Link {
+            between: [short(one), short(two)],
+            state,
+            turn: turn.map(short),
+            about: about.into_iter().collect(),
+            said: said.into_iter().skip(from).collect(),
+        })
     }
 
     /// Where things stand with one teammate, and whose move it is.
@@ -912,6 +1050,19 @@ impl Space {
         }
         ("clash", None)
     }
+}
+
+/// What clashes, as `path#name`, or just the path when only Git objects.
+fn about(found: &[Clash], conflicts: Vec<String>) -> BTreeSet<String> {
+    let found = || found.iter().filter(|c| c.level == Level::Clash);
+    let named = found().map(|c| plain(&format!("{}#{}", c.path, c.name), 300));
+    let files = conflicts.into_iter();
+    let files = files.filter(|file| !found().any(|c| c.path == *file));
+    named.chain(files.map(|file| plain(&file, 300))).collect()
+}
+
+fn short(device: DeviceId) -> String {
+    hex(&device.0)[..8].to_owned()
 }
 
 /// The device refs of one kind.

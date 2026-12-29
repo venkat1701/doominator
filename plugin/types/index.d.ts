@@ -21,9 +21,19 @@ export type Touch = { path: string; names: string[] }
 /** The turns doominator started here, and every token they used. */
 export type Spent = { turns: number; tokens: number }
 
+/** How two people's agents are getting on. People are named by device. */
+export type Link = {
+  between: [string, string]
+  state: 'clash' | 'waiting' | 'agreed' | 'written' | 'people' | 'settled'
+  turn: string | null
+  about: string[]
+  said: { from: string; act: string; text: string }[]
+}
+
 /** What `doom sync --json` prints. */
 export type Team = {
   me: string
+  device: string
   root: string
   /** What teammates see this person working on. */
   doing: { text: string | null; hidden: boolean; held: boolean }
@@ -40,6 +50,7 @@ export type Team = {
     plan: string | null
     said: string[]
   }[]
+  links: Link[]
   todo: { id: string; kind: string; who: string; text: string }[]
 }
 

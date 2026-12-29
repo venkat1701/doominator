@@ -61,20 +61,20 @@ impl<'a> Comparison<'a> {
 
     /// Read what these comparisons will need in one go. A side that cannot be
     /// read is left for its own comparison to report.
-    pub fn prepare(&self, mine: &Snapshot, others: &[&Snapshot], main: Option<&str>) {
+    pub fn prepare(&self, meetings: &[(&Snapshot, &Snapshot)], main: Option<&str>) {
         let mut pairs = BTreeSet::new();
         let mut add = |start: Option<&String>, side: &Snapshot| {
             if let Some(Ok(tree)) = start.map(|start| self.repo.tree_of(start)) {
                 pairs.insert((tree, side.tree.clone()));
             }
         };
-        for one in others {
-            if let Ok(starts) = self.starts(&mine.at, &one.at) {
-                add(starts.first(), mine);
+        for (one, two) in meetings {
+            if let Ok(starts) = self.starts(&one.at, &two.at) {
                 add(starts.first(), one);
+                add(starts.first(), two);
             }
         }
-        for one in others.iter().chain([&mine]) {
+        for one in meetings.iter().flat_map(|(one, two)| [one, two]) {
             if let Some(Ok(starts)) = main.map(|main| self.starts(main, &one.at)) {
                 add(starts.first(), one);
             }

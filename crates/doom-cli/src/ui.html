@@ -123,30 +123,61 @@ textarea::placeholder { color: var(--soft) }
 #board h2 { margin: 26px 0 10px }
 #board h2:first-child { margin-top: 8px }
 .one { background: var(--raise); border-radius: var(--r); margin-top: 6px; color: var(--body) }
-.one > summary, .one.me { width: 100%; display: grid; grid-template-columns: 32px minmax(90px, .7fr) minmax(0, 1.6fr) minmax(0, 1.3fr) minmax(0, 1fr); gap: 4px 20px; align-items: center; padding: 15px 18px }
+.one { width: 100%; display: grid; grid-template-columns: 32px minmax(90px, .7fr) minmax(0, 1.6fr) minmax(0, 1.3fr) minmax(0, 1fr); gap: 4px 20px; align-items: center; padding: 15px 18px }
 .one.me { background: none; padding-block: 8px }
-.one > summary:hover { background: var(--lift) }
+button.one:hover { background: var(--lift) }
 .one svg { color: var(--soft) }
 .one.waiting svg, .one.clash svg { color: var(--ink) }
 .one.people svg, .one.people .with { color: var(--call-soft) }
-#board .one > summary span { white-space: normal }
 .one .task { color: var(--ink) }
 .one .none { color: var(--soft) }
 .one .file { display: block; font-size: 13px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-#board .one > summary .file { white-space: nowrap }
 .one .file code { background: var(--panel); margin-inline-end: 8px }
 .one.me .file code { background: var(--raise) }
 .one .plain { background: var(--lift); margin-top: 6px }
 .one .share { grid-column: 3 / -1 }
 .one .share ~ .touch { display: none }
-.one .more { padding: 2px 18px 18px 70px; display: grid; gap: 8px; justify-items: start }
-.one .more p { color: var(--body) }
 .share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
 .share .plain, .share .solid { margin: 0 !important }
 .share input { flex: 1; min-width: 180px; font: inherit; color: var(--ink); background: var(--raise); border: 0; border-radius: 99px; padding: 8px 16px }
 .link { color: var(--soft); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; margin-inline-end: 14px }
 .link:hover { color: var(--ink) }
 .spent { margin-top: 16px }
+
+/* Who is working with whom */
+.map { position: relative; height: 400px; margin-bottom: 14px }
+.map.two { height: 170px }
+.map canvas { position: absolute; inset: 0; width: 100%; height: 100% }
+.who { position: absolute; width: 56px; height: 56px; margin: -28px 0 0 -28px }
+.who i { display: grid; place-items: center; height: 100%; border-radius: 50%; background: var(--raise); color: var(--soft) }
+.who.active i { color: var(--ink) }
+.who.people i { color: var(--call-soft) }
+.who p { position: absolute; top: calc(100% + 6px); left: 50%; translate: -50%; width: max-content; max-width: 170px; padding: 0 6px; text-align: center; line-height: 1.4; background: var(--panel); border-radius: 8px }
+.who.top p { top: auto; bottom: calc(100% + 6px) }
+.who p span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tie { position: absolute; left: 0; top: 0; padding: 4px 13px; border-radius: 99px; background: var(--raise); font-size: 13px; white-space: nowrap; color: var(--soft) }
+.tie:hover { background: var(--lift) }
+.tie b { color: var(--ink); font: 12.5px var(--mono); margin-inline-end: 7px }
+.tie[aria-pressed=true] { background: var(--lift); color: var(--ink) }
+.tie.people { background: var(--call); color: #fff } .tie.people b { color: #fff }
+.tie.people[aria-pressed=true] { outline: 2px solid var(--call-soft); outline-offset: 2px }
+.how { background: var(--raise); border-radius: var(--R); padding: 20px 22px; margin-bottom: 20px; color: var(--body) }
+.track { display: flex; list-style: none; margin: 16px 0 18px; padding: 0 }
+.track li { flex: 1; position: relative; font-size: 13px; color: var(--soft); padding-top: 20px }
+.track li::before { content: ''; position: absolute; left: 0; top: 3px; width: 10px; height: 10px; border-radius: 50%; background: #45454d }
+.track li:not(:last-child)::after { content: ''; position: absolute; left: 18px; right: 8px; top: 6px; height: 4px; background: radial-gradient(circle, #45454d 1.6px, transparent 2px) 0 0 / 9px 4px }
+.track .past::before, .track .now::before { background: var(--ink) }
+.track .past:not(:last-child)::after { background-image: radial-gradient(circle, var(--ink) 1.6px, transparent 2px) }
+.track .now { color: var(--ink) }
+.track .now::before { box-shadow: 0 0 0 4px var(--lift) }
+.track .call { color: var(--call-soft) } .track .call::before { background: var(--call-soft) }
+.talk { display: grid; gap: 8px; margin-top: 16px }
+.talk p { max-width: 78%; justify-self: start; background: var(--panel); border-radius: 16px; padding: 9px 15px; overflow-wrap: anywhere }
+.talk p.right { justify-self: end; background: var(--lift) }
+.talk .small { display: block }
+.how .plain { background: var(--lift); margin-top: 14px }
+button.one { width: 100% }
+.one[aria-pressed=true] { background: var(--lift) }
 
 /* Team */
 aside { overflow: auto; padding: 18px 8px }
@@ -172,7 +203,7 @@ aside > h2 { padding: 0 14px 12px }
   #app, #app.team { grid-template-columns: minmax(0, 1fr); padding: 0 } #back { display: flex } main { border-radius: 0 } nav { padding: 18px 10px }
   #app:not(.reading) main { display: none } #app.reading nav { display: none }
   header, footer, #log, #board { padding-inline: 16px } #app.board { grid-template-columns: minmax(0, 1fr) }
-  .one > summary, .one.me { grid-template-columns: 32px minmax(0, 1fr) auto } .one > .task, .one > summary > .task, .one > summary > .none, .one .slot, .one .share, .one .touch { grid-column: 2 / -1 } .one .with { grid-row: 1; grid-column: 3 } .one .more { padding-inline-start: 18px } textarea { font-size: 16px } .agent { padding-block: 14px }
+  .one { grid-template-columns: 32px minmax(0, 1fr) auto } .one > .task, .one > .none, .one .slot, .one .share, .one .touch { grid-column: 2 / -1 } .one .with { grid-row: 1; grid-column: 3 } .who p { max-width: 112px } .map { height: 440px } .tie.people b { display: none } .how { padding: 18px } .track li { font-size: 12px } .talk p { max-width: 92% } textarea { font-size: 16px } .agent { padding-block: 14px }
   #ask { grid-template-columns: 1fr } #ask > svg { display: none }
   #empty { grid-template-columns: minmax(0, 1fr); gap: 30px; align-content: center } #empty canvas { order: -1; max-width: 300px }
 }
@@ -261,11 +292,45 @@ const paint = c => {
   g.fill()
 }
 const dither = (shade, cell, ink, c = el('canvas')) => { Object.assign(c.dataset, { shade, cell, ink }); c.setAttribute('aria-hidden', 'true'); return c }
-const paintAll = () => document.querySelectorAll('canvas').forEach(c => { if (c.id !== 'mist' || c.className) paint(c) })
+const paintAll = () => document.querySelectorAll('canvas').forEach(c => { if (c.ties) paintMap(c); else if (c.id !== 'mist' || c.className) paint(c) })
 dither('mist', 6, '#2c2c33', $('#mist'))
+// The lines of the map: a row of dots for each pair, with what is being said
+// moving along it, towards whoever has to act.
+const TIES = {
+  clash: (p, t) => 1.5 + 1.4 * Math.max(0, 1 - Math.abs(p - .5) * 5) * (1 + Math.sin(t * 4)),
+  waiting: (p, t) => 1.6 + 2.6 * Math.max(0, 1 - Math.abs(p - (t * .45) % 1.2) * 9),
+  agreed: p => 1.4 + 1.8 * p, written: p => 1.4 + 1.8 * p,
+  people: (p, t) => 1.7 + 2.2 * Math.max(0, 1 - Math.abs(Math.abs(p - .5) * 2 - (1 - (t * .4) % 1.2)) * 6),
+  settled: () => 1.2,
+}
+const INKS = { people: '#c9c9cf', settled: '#4a4a53', agreed: '#ededf0', written: '#ededf0', waiting: '#ededf0', clash: '#c9c9cf' }
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+const paintMap = c => {
+  const w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2), t = still ? .9 : performance.now() / 1000
+  if (!w) return
+  if (c.width !== Math.round(w * sharp) || c.height !== Math.round(h * sharp)) { c.width = Math.round(w * sharp); c.height = Math.round(h * sharp) }
+  const g = c.getContext('2d'); g.setTransform(sharp, 0, 0, sharp, 0, 0); g.clearRect(0, 0, w, h)
+  for (const { from, to, state, isYours } of c.ties) {
+    const x = from[0] * w, y = from[1] * h, dx = to[0] * w - x, dy = to[1] * h - y, long = Math.hypot(dx, dy), n = Math.floor((long - 76) / 9)
+    g.fillStyle = isYours ? '#8d96ff' : INKS[state]; g.beginPath()
+    for (let i = 0; i <= n; i++) { const p = i / n, at = (38 + i * 9) / long, size = TIES[state](p, t); g.moveTo(x + dx * at + size, y + dy * at); g.arc(x + dx * at, y + dy * at, size, 0, 7) }
+    g.fill()
+  }
+}
+// Each label sits on its own line, where it covers nothing else.
+const placeTies = map => {
+  const w = map.clientWidth, h = map.clientHeight, edge = map.getBoundingClientRect(), taken = [...map.querySelectorAll('.who i, .who p')].map(n => { const b = n.getBoundingClientRect(); return [b.left - edge.left, b.top - edge.top, b.width, b.height] })
+  map.querySelectorAll('.tie').forEach((n, i) => {
+    const { from, to } = map.firstChild.ties[i], bw = n.offsetWidth, bh = n.offsetHeight
+    const spots = [.5, .45, .55, .4, .6, .35, .65, .3, .7, .25, .75, .2, .8].map(p => { const x = Math.min(w - bw, Math.max(0, (from[0] + (to[0] - from[0]) * p) * w - bw / 2)), y = (from[1] + (to[1] - from[1]) * p) * h - bh / 2
+      return { x, y, over: taken.reduce((sum, [a, b, c, d]) => sum + Math.max(0, Math.min(x + bw + 4, a + c) - Math.max(x - 4, a)) * Math.max(0, Math.min(y + bh + 4, b + d) - Math.max(y - 4, b)), 0) } })
+    const best = spots.reduce((a, b) => b.over < a.over ? b : a)
+    n.style.translate = `${best.x}px ${best.y}px`; taken.push([best.x, best.y, bw, bh])
+  })
+}
 // Slow drift, and none at all in a hidden tab or for people who prefer less motion.
 if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(() => document.hidden || paintAll(), 90)
-addEventListener('resize', paintAll)
+addEventListener('resize', () => { document.querySelectorAll('.map').forEach(placeTies); paintAll() })
 
 // The address carries the secret once; after that this tab remembers it.
 if (location.hash.length > 1) { sessionStorage.doom = location.hash.slice(1); history.replaceState(null, '', '/') }
@@ -360,28 +425,79 @@ const mine = a => {
     el('button', { className: 'link', textContent: 'Edit', onclick: () => { editing = a.id; drawn.board = null; draw() } }),
     el('button', { className: 'link', textContent: d.hidden ? 'Show my tasks' : 'Hide my tasks', onclick: () => tell({ hide: !d.hidden }) }))
 }
+const ORDERED = ['people', 'clash', 'waiting', 'agreed', 'written', 'settled']
+const TIE = { clash: 'Spotted', waiting: 'Talking', agreed: 'Agreed', written: 'Written', settled: 'Settled' }
+const picked = new Map()
+// Everything the Team view says about two agents needs their names.
+const team = a => {
+  const names = new Map([[a.device, 'You'], ...a.people.map(p => [p.device, p.who])])
+  const links = (a.links ?? []).filter(l => l.between.every(d => names.has(d))).map(l => ({ ...l, isYours: l.state === 'people' && l.between.includes(a.device) })).sort((x, y) => y.isYours - x.isYours || ORDERED.indexOf(x.state) - ORDERED.indexOf(y.state) || y.between.includes(a.device) - x.between.includes(a.device))
+  const key = l => l.between.join(), its = d => d === a.device ? 'Your agent' : `${names.get(d)}’s agent`
+  return { names, links, key, its, link: links.find(l => key(l) === picked.get(a.root)) ?? links[0] }
+}
+const pick = (a, l) => { picked.set(a.root, l.between.join()); draw() }
+const drawMap = a => {
+  const { names, links: all, key, link } = team(a), meets = d => all.some(l => l.between.includes(d))
+  // Past ten people, or six on a phone, a map is a tangle, so those whose work meets come first. The list below has everyone.
+  const ids = [a.device, ...a.people.map(p => p.device).sort((x, y) => meets(y) - meets(x)).slice(0, innerWidth < 760 ? 5 : 9)], n = ids.length, links = all.filter(l => l.between.every(d => ids.includes(d)))
+  // You are always on the left, and everyone else goes round from there.
+  const at = new Map(ids.map((d, i) => { const turn = Math.PI + i * 2 * Math.PI / n; return [d, [.5 + .34 * Math.cos(turn), n > 2 ? .5 + .33 * Math.sin(turn) : .35]] }))
+  const canvas = el('canvas', { ties: links.map(l => { const [x, y] = l.turn && l.turn === l.between[0] ? [l.between[1], l.between[0]] : l.between; return { from: at.get(x), to: at.get(y), state: l.state, isYours: l.isYours } }) })
+  canvas.setAttribute('aria-hidden', 'true')
+  const map = el('div', { className: `map${n < 3 ? ' two' : ''}` }, canvas,
+    ...ids.map((d, i) => {
+      const own = links.filter(l => l.between.includes(d) && l.state !== 'settled'), isCall = own.some(l => l.isYours), task = i ? a.people.find(p => p.device === d).doing : a.doing?.hidden ? null : a.doing?.text
+      const isBusy = !i && agents.some(b => (b.root ?? b.path) === a.root && b.status === 'busy')
+      const node = el('div', { className: `who${isCall ? ' people' : own.length || isBusy ? ' active' : ''}${n > 2 && at.get(d)[1] < .49 ? ' top' : ''}`, title: task ?? '' }, el('i', {}, dots(isCall ? 'ask' : isBusy ? 'busy' : own.length ? 'pair' : 'idle', 32, `map ${a.root} ${d}`)), el('p', {}, el('span', { className: 'name', textContent: names.get(d) }), el('span', { className: 'small', textContent: task ?? 'No task shared' })))
+      node.style.left = `${at.get(d)[0] * 100}%`; node.style.top = `${at.get(d)[1] * 100}%`; return node
+    }),
+    ...links.map(l => {
+      const name = l.about[0]?.split('#'), b = el('button', { className: `tie ${l.isYours ? 'people' : ''}`, onclick: () => pick(a, l) }, name ? el('b', { textContent: (name[1] || name[0].split('/').at(-1)) + (l.about.length > 1 ? ` +${l.about.length - 1}` : '') }) : null, l.state === 'people' ? (l.isYours ? 'You both decide' : 'They decide') : TIE[l.state])
+      b.setAttribute('aria-pressed', l === link); b.setAttribute('aria-label', `${l.between.map(d => names.get(d)).join(' and ')}: ${b.textContent}`); b.dataset.key = key(l); return b
+    }))
+  if (n > 6) map.style.height = `${400 + (n - 6) * 55}px`
+  return map
+}
+const drawHow = a => {
+  const { names, link: l, its } = team(a)
+  if (!l) return a.people.length ? el('p', { className: 'small', style: 'margin-bottom:20px', textContent: 'Nobody’s work overlaps right now, so the agents have nothing to settle.' }) : null
+  const isMine = l.between.includes(a.device), other = d => l.between.find(e => e !== d), pair = l.between.map(d => names.get(d)).join(' and ')
+  const isShort = l.state === 'settled' && !l.said.some(s => s.act === 'proposes')
+  const steps = isShort ? ['Spotted', 'Adapted', 'Settled'] : ['Spotted', 'Talking', l.state === 'people' ? 'People decide' : 'Agreed', 'Written', 'Settled']
+  const now = isShort ? 2 : { clash: 0, waiting: 1, people: 2, agreed: 2, written: 3, settled: 4 }[l.state]
+  const says = { clash: 'Doominator spotted this without using tokens. The agents settle it next.', waiting: `Waiting for ${its(l.turn).replace('Your', 'your')} to answer.`, agreed: `${its(l.turn)} writes one version for both.`,
+    written: `${its(l.turn)} has written it. ${its(other(l.turn))} checks it and takes out the old copy.`, people: `The agents stopped here, because this is for ${pair.replace('You', 'you')} to decide.`, settled: 'Their work no longer clashes.'.replace('Their', isMine ? 'Your' : 'Their') }[l.state]
+  const who = isMine && a.people.find(p => p.device === other(a.device))
+  return el('section', { className: 'how', ariaLabel: `${pair}, step by step` }, el('h2', { className: 'name', style: 'margin:0', textContent: pair }), el('p', { textContent: says }),
+    el('ol', { className: 'track' }, ...steps.map((t, i) => el('li', { className: `${i < now ? 'past' : i === now ? 'now' : ''}${i === now && l.isYours ? ' call' : ''}`, textContent: t }))),
+    ...(who ? who.clashes.map(t => el('p', {}, ...inline(t))) : l.about.map(t => { const [path, name] = t.split('#'); return el('p', {}, name ? 'Both need ' : 'Both change ', el('code', { textContent: name || path }), name ? ` in ${path}` : '') })),
+    l.said.length ? el('div', { className: 'talk' }, ...l.said.map(s => el('p', { className: s.from === l.between[0] ? 'right' : '' }, el('span', { className: 'small', textContent: `${its(s.from)} ${s.act === 'done' ? 'is done' : s.act}` }), ...inline(s.text)))) : null,
+    who && who.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude about this', onclick: () => { chosen = a.id; isBoard = false; draw(); send(`My work clashes with ${who.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) } }) : null)
+}
 const drawBoard = () => {
   const teams = shared(), used = key => agents.filter(b => (b.root ?? b.path) === key).map(b => b.spent ?? { turns: 0, tokens: 0 })
-  $('header h1').textContent = 'Team'; $('header p').textContent = 'What everyone’s agents are working on'
+  $('header h1').textContent = 'Team'; $('header p').textContent = 'How everyone’s agents are working together'
   if (editing && document.activeElement?.matches('#board input')) return
-  once('board', [editing, teams.map(a => [a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, used(a.root ?? a.path)])], () => {
-    const board = $('#board'), open = new Set([...board.querySelectorAll('details[open]')].map(d => d.dataset.key)), order = ['people', 'clash', 'waiting', 'agreed', 'clear']
+  once('board', [editing, teams.map(a => [a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path)])], () => {
+    const board = $('#board'), held = document.activeElement?.closest('#board')?.contains(document.activeElement) && document.activeElement.dataset.key, order = ['people', 'clash', 'waiting', 'agreed', 'clear']
     board.replaceChildren(...teams.flatMap(a => {
       const spent = used(a.root ?? a.path), turns = spent.reduce((n, s) => n + s.turns, 0), tokens = spent.reduce((n, s) => n + s.tokens, 0)
-      return [el('h2', { className: 'name', textContent: a.project }),
+      const { links, link, key } = team(a)
+      return [el('h2', { className: 'name', textContent: a.project }), a.people.length ? drawMap(a) : null, drawHow(a),
         el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'You' }), el('br'), el('span', { className: 'small', textContent: `as ${a.me}` })), mine(a), touch(a.touching ?? []), ''),
         ...[...a.people].sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state)).map(p => {
-          const d = el('details', { className: `one ${p.state}` }, el('summary', {}, dots(p.state === 'people' ? 'ask' : p.state === 'clear' ? 'idle' : 'pair', 32),
+          const own = links.find(l => l.between.includes(a.device) && l.between.includes(p.device))
+          const row = el(own ? 'button' : 'div', { className: `one ${p.state}`, onclick: own ? () => { pick(a, own); $('#board').scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' }) } : null }, dots(p.state === 'people' ? 'ask' : p.state === 'clear' ? 'idle' : 'pair', 32),
             el('span', {}, el('span', { className: 'name', textContent: p.who }), el('br'), el('span', { className: 'small', textContent: ago(p.at * 1000) === 'now' ? 'just now' : `${ago(p.at * 1000)} ago` })),
-            el('span', { className: p.doing ? 'task' : 'none', textContent: p.doing ?? 'No task shared' }), touch(p.touching ?? []), el('span', { className: 'with', textContent: WITH[p.state] })),
-          el('div', { className: 'more' }, ...p.clashes.map(t => el('p', {}, ...inline(t))), ...p.said.map(t => el('p', {}, ...inline(t))),
-            p.clashes.length || p.said.length ? null : el('p', { textContent: `Nothing ${p.who} is changing clashes with your work.` }),
-            p.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude', onclick: () => { chosen = a.id; isBoard = false; draw(); send(`My work clashes with ${p.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) } }) : null))
-          d.dataset.key = a.id + p.device; d.open = open.has(d.dataset.key); return d
+            el('span', { className: p.doing ? 'task' : 'none', textContent: p.doing ?? 'No task shared' }), touch(p.touching ?? []), el('span', { className: 'with', textContent: WITH[p.state] }))
+          if (own) { row.setAttribute('aria-pressed', own === link); row.dataset.key = `row ${key(own)}` }
+          return row
         }),
         a.people.length ? null : el('p', { className: 'small', textContent: 'Nobody else has joined this project yet.' }),
         el('p', { className: 'small spent', textContent: turns ? `Doominator started ${turns} turn${turns > 1 ? 's' : ''} here to settle things, using ${tokens.toLocaleString()} tokens.` : 'Doominator has used no tokens here.' })].filter(Boolean)
     }))
+    board.querySelectorAll('.map').forEach(placeTies)
+    if (held) board.querySelector(`[data-key="${CSS.escape(held)}"]`)?.focus()
   })
 }
 
