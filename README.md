@@ -80,10 +80,17 @@ Start `claude` in your project as usual. It now warns you about clashes with any
 branch your teammates have pushed.
 
 To include work that isn't pushed yet, and to let the agents talk to each other,
-everyone on the team runs this once in the project:
+connect your computers. One person types this in the project:
 
 ```
-/doom join
+/doom invite
+```
+
+It prints a line to send to teammates, such as `/doom join doom1-8f2c...`. They
+type it in their own copy of the project, and you let each of them in:
+
+```
+/doom approve Arjun
 ```
 
 Some other commands:
@@ -93,6 +100,7 @@ Some other commands:
 /doom ask Arjun is sign_out still used?   ask a teammate's agent
 /doom talk                                read what the agents said
 /doom remember Amounts are in cents       propose a team decision
+/doom remove Arjun                        take someone out of the team
 /doom leave                               stop sharing
 ```
 
@@ -139,17 +147,31 @@ matches each request against them locally and names at most two.
 
 ### Where does my code go?
 
-To the Git remote your team already uses, under `refs/doom/`. There is no
-doominator server and no account. Your branches aren't touched.
+Straight to the computers of the teammates you approved, encrypted. Nothing goes
+on GitHub, and there is no doominator server or account. The connection is made
+with [iroh](https://github.com/n0-computer/iroh).
+
+Some networks don't let two computers connect directly. Then the encrypted data
+passes through a relay, which can't read it or keep it, but does see network
+addresses and how much is sent. By default these are iroh's free public relays,
+which iroh runs for development and hobby use, with no uptime guarantee. A team
+that relies on this should [run its own](https://docs.iroh.computer/add-a-relay)
+and start with `doom invite --relay https://relay.example.com`.
+
+If you would rather go through your Git remote, everyone runs
+`doom join --through-git` instead. The data is then kept there under `refs/doom/`,
+for anyone who can read the remote.
 
 ### What can my teammates see?
 
-After `/doom join`, anyone who can read the remote can see your name, your
-changed source files before you commit them, the first line of each task you
-give Claude, your agent's messages, and which code files it has read (up to 40).
+Everyone in the team can see your name, your changed source files before you
+commit them, commits you haven't pushed, the first line of each task you give
+Claude, your agent's messages, and which code files it has read (up to 40).
 
-`/doom hide` hides the tasks and the files read. `/doom leave` removes your work
-from the remote. Tasks that look like they contain a password or key are held
+`/doom hide` hides the tasks and the files read. `/doom leave` takes your work
+back from teammates who are online. Someone who is away keeps what they last got,
+and so does someone you remove. Anyone in the team can approve or remove people.
+Tasks that look like they contain a password or key are held
 back, but that check is a guess, so don't rely on it.
 
 ### Does it use my Claude limits?
@@ -160,8 +182,10 @@ used.
 
 ### What if someone is offline?
 
-Their agent catches up on the next sync. Messages are signed events that give
-the same result in any order.
+Their agent catches up when they are back. Two computers have to be on at the
+same time to swap work, with Claude Code open on both, unless a third teammate
+is there in between and passes it on. Everything is signed by its author, so
+whoever passes it on can't change it.
 
 ### Does it work with other coding agents?
 
@@ -172,6 +196,8 @@ needs Claude Code.
 
 - No real team has used it yet. It has been tested with pairs of live agents on
   one computer.
+- Connecting two computers directly is new. In our tests between different networks
+  the data always went through a relay.
 - A backend field and the frontend code that reads it aren't connected if they
   are in different languages.
 - It isn't perfect at finding clashes. On 36 saved pairs of agent changes it

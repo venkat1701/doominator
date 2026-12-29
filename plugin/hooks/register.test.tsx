@@ -272,6 +272,36 @@ const settled = async (isDone: () => boolean) => {
 }
 const joined = async ($: any) => doom($, 'join')
 
+test('someone who asks to join is shown to the person once, never to Claude', async ($, on) => {
+  const asked: string[] = []
+  const toasts: string[] = []
+  on('ui.toast', (_: any, e: any) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  const direct = { online: true, people: {}, asking: [{ who: 'Priya', code: 'ab12-cd34-ef56' }] }
+  machine(on, [], [], asked, { now: { ...TEAM('adapt', 'clear'), todo: [], direct } })
+  await start($)
+  await start($)
+  await settled(() => toasts.length > 0)
+  expect(toasts.filter(text => text.includes('Priya')).length).toBe(1)
+  expect(toasts.join()).toContain('/doom approve ab12-cd34-ef56')
+  expect(asked).toEqual([])
+})
+
+test('a team is started, joined and changed from the prompt', async ($, on) => {
+  const ran = machine(on, [], [], [], { now: TEAM('adapt', 'clear') })
+  await doom($, 'invite')
+  await doom($, 'join doom1-00ff')
+  await doom($, 'join --through-git')
+  await doom($, 'approve Priya Shah')
+  await doom($, 'remove Arjun')
+  const words = ran.map(argv => argv.slice(1).join(' '))
+  for (const one of ['invite', 'join -- doom1-00ff', 'join --through-git', 'approve -- Priya Shah', 'remove -- Arjun']) {
+    expect(words).toContain(one)
+  }
+})
+
 test('an idle agent is started once for each thing to settle', async ($, on) => {
   const asked: string[] = []
   machine(on, [], [], asked, { now: TEAM('adapt', 'clash') })

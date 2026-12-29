@@ -29,7 +29,9 @@ pub enum Error {
     NoRemote,
     #[error("this is a partial copy of the history; run `git fetch --unshallow` first")]
     Shallow,
-    #[error("not connected yet; run `doom join`")]
+    #[error(
+        "not connected yet; run `doom invite`, or `doom join LINK` with the link a teammate sent you"
+    )]
     NotJoined,
     #[error("{0}")]
     Refused(String),
@@ -513,7 +515,16 @@ impl Repo {
         name.trim().to_owned()
     }
 
+    /// Where this project keeps its own objects.
+    pub fn objects(&self) -> &Path {
+        &self.objects
+    }
+
     fn remote(&self) -> Result<String, Error> {
+        // Linked directly: teammates' computers take the place of a remote.
+        if let Some(folder) = doom_p2p::Folder::at(&self.private_dir()) {
+            return Ok(folder.store().display().to_string());
+        }
         let names = self.run(&["remote"])?;
         let mut names = names.lines();
         let first = names.next().ok_or(Error::NoRemote)?;

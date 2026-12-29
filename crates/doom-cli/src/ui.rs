@@ -417,7 +417,12 @@ impl Hub {
             "/api/memory" => {
                 let act = body["act"].as_str().unwrap_or_default();
                 let what = body["what"].as_str().unwrap_or_default().trim();
-                if !["remember", "agree", "decline", "forget"].contains(&act) || what.is_empty() {
+                if ![
+                    "remember", "agree", "decline", "forget", "approve", "remove",
+                ]
+                .contains(&act)
+                    || what.is_empty()
+                {
                     return (400, json!({ "error": "write something first" }));
                 }
                 agent

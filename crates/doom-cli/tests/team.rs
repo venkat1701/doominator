@@ -63,8 +63,8 @@ fn team() -> Team {
     git(&maya, &["commit", "-qm", "start"]);
     git(&maya, &["push", "-q", "origin", "main"]);
     git(all.path(), &["clone", "-q", "remote.git", "arjun"]);
-    doom(&maya, &["join", "--name", "Maya"]);
-    doom(&arjun, &["join", "--name", "Arjun"]);
+    doom(&maya, &["join", "--through-git", "--name", "Maya"]);
+    doom(&arjun, &["join", "--through-git", "--name", "Arjun"]);
     Team {
         _all: all,
         maya,
@@ -438,7 +438,7 @@ fn a_third_teammate_sees_every_step_the_other_two_take() {
         t.remote.parent().unwrap(),
         &["clone", "-q", "remote.git", "priya"],
     );
-    doom(&priya, &["join", "--name", "Priya"]);
+    doom(&priya, &["join", "--through-git", "--name", "Priya"]);
     let link = || {
         let now = sync(&priya);
         let links = now["links"].as_array().unwrap().clone();
@@ -549,7 +549,7 @@ fn one_persons_word_alone_never_reaches_someone_elses_agent() {
         t.remote.parent().unwrap(),
         &["clone", "-q", "remote.git", "priya"],
     );
-    doom(&priya, &["join", "--name", "Priya"]);
+    doom(&priya, &["join", "--through-git", "--name", "Priya"]);
     assert_eq!(sync(&priya)["memory"][0]["state"], "yours");
 }
 
