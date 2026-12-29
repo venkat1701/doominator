@@ -279,7 +279,10 @@ impl Hub {
                     shown
                 })
                 .collect();
-            return (200, json!({ "version": state.version, "agents": agents }));
+            return (
+                200,
+                json!({ "version": state.version, "agents": agents, "start": start() }),
+            );
         }
         let Some(body) = body(request) else {
             return (400, json!({ "error": "that request made no sense" }));
@@ -348,6 +351,17 @@ fn field(name: &str, value: &str) -> Header {
 
 fn refused(error: impl std::fmt::Display) -> Error {
     Error::Refused(format!("could not start the page: {error}"))
+}
+
+/// The command that opens Claude Code with this plugin.
+fn start() -> String {
+    let plugin = std::env::current_exe().ok().and_then(|exe| {
+        let dir = exe.parent()?.parent()?;
+        dir.join(".claude-plugin").is_dir().then(|| dir.to_owned())
+    });
+    plugin.map_or("claude".into(), |dir| {
+        format!("claude --plugin-dir '{}'", dir.display())
+    })
 }
 
 fn home() -> Result<PathBuf, Error> {
