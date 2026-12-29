@@ -245,6 +245,8 @@ test('two branches by one person can be told apart', async ($, on) => {
 
 const TEAM = (kind: string, state: string) => ({
   me: 'Maya',
+  device: 'me',
+  links: [],
   root: '/code/shop',
   doing: { text: null, hidden: false, held: false },
   touching: [],

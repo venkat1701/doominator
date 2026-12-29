@@ -429,3 +429,65 @@ fn a_remembered_answer_still_says_when_the_remote_is_gone() {
     assert_eq!(now["fresh"], false);
     assert_eq!(now["people"][0]["who"], "Arjun");
 }
+
+#[test]
+fn a_third_teammate_sees_every_step_the_other_two_take() {
+    let t = team();
+    let priya = t.remote.with_file_name("priya");
+    git(
+        t.remote.parent().unwrap(),
+        &["clone", "-q", "remote.git", "priya"],
+    );
+    doom(&priya, &["join", "--name", "Priya"]);
+    let link = || {
+        let now = sync(&priya);
+        let links = now["links"].as_array().unwrap().clone();
+        assert!(links.len() < 2, "{now}");
+        links.first().cloned().unwrap_or_default()
+    };
+    let edit = |dir: &Path, to: &str| write(dir, "auth.py", &AUTH.replace("return user", to));
+    sync(&t.maya);
+    assert!(link().is_null());
+
+    edit(&t.maya, "return user.id");
+    edit(&t.arjun, "return user.name");
+    sync(&t.maya);
+    sync(&t.arjun);
+    assert_eq!(link()["state"], "clash");
+    assert_eq!(link()["about"][0], "auth.py#sign_in");
+
+    let maya = sync(&t.maya)["device"].clone();
+    let arjun = sync(&t.arjun)["device"].clone();
+    let say = |dir: &Path, act: &str, to: &str| doom(dir, &["say", act, "--to", to, "--text", "x"]);
+    say(&t.maya, "propose", "Arjun");
+    assert_eq!(
+        (&link()["state"], &link()["turn"]),
+        (&"waiting".into(), &arjun)
+    );
+    say(&t.arjun, "accept", "Maya");
+    assert_eq!(
+        (&link()["state"], &link()["turn"]),
+        (&"agreed".into(), &arjun)
+    );
+    // Both people's own view is the same as everyone else's.
+    assert_eq!(sync(&t.maya)["links"][0]["state"], "agreed");
+    edit(&t.arjun, "return (user.id, user.name)");
+    say(&t.arjun, "done", "Maya");
+    assert_eq!(link()["state"], "written");
+    write(&t.maya, "auth.py", AUTH);
+    say(&t.maya, "done", "Arjun");
+    let last = link();
+    assert_eq!(last["state"], "settled");
+    let acts: Vec<_> = last["said"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["act"])
+        .collect();
+    assert_eq!(acts, ["proposes", "agrees", "done", "done"]);
+    assert_eq!(last["said"][0]["from"], maya);
+
+    edit(&t.maya, "return user.email");
+    sync(&t.maya);
+    assert_ne!(link()["state"], "settled");
+}

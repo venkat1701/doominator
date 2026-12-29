@@ -54,7 +54,10 @@ pub fn check() -> Result<String, Error> {
             })
             .collect();
         let all = Comparison::new(&repo);
-        all.prepare(&mine, &theirs.iter().collect::<Vec<_>>(), None);
+        all.prepare(
+            &theirs.iter().map(|one| (&mine, one)).collect::<Vec<_>>(),
+            None,
+        );
         for (one, theirs) in found.iter().zip(&theirs) {
             let name = short(one).to_owned();
             let (state, lines, text) = match all.find(&mine, theirs) {

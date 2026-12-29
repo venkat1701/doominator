@@ -15,7 +15,7 @@ const hidden = atom({ plugin: 'doom', key: 'hidden' } as const, '')
 
 // The last word from connected teammates; null until this person joins.
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
-  shape: 'team-1',
+  shape: 'team-2',
 })
 // Work already handed to Claude, so nothing is handed over twice.
 const given = atom({ plugin: 'doom', key: 'given' } as const, [])
