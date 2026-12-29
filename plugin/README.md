@@ -49,6 +49,14 @@ What teammates can see: your changed source files, your name and your agent's me
 
 Doominator starts at most 12 turns by itself in one session.
 
+## See all your agents on one page
+
+Run `doom ui`. A page opens in your browser with every Claude Code session that has this plugin, those waiting for you first. You can read each conversation, send a message, stop a turn, and allow or refuse a permission. The terminal keeps working too: whichever you answer first counts.
+
+The page is served to your computer alone and needs the secret in the address that `doom ui` prints. Don't share that address, because it lets someone on your computer direct your agents. The page uses no tokens.
+
+Keys: arrows move between agents, `/` starts a message, Enter sends it, Shift+Enter adds a line.
+
 ## From your phone
 
 Run `/remote-control` in the session, then open the Claude app and choose Code. Your computer has to stay on, awake and online with Claude Code running.

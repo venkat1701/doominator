@@ -19,6 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+tiny_http.workspace = true
 
 [lints]
 workspace = true

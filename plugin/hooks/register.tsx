@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Clash, Person, Team } from '../types'
+import { connectPage, findPage, tellPage } from './agents'
 
 const people = atom({ plugin: 'doom', key: 'people' } as const, [], {
   shape: 'people-1',
@@ -276,7 +277,8 @@ const syncQuietly = async ($: EngineInterface) => {
   }
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  connectPage(on, options)
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'doom',
@@ -302,6 +304,7 @@ export const register: Register = on => {
         },
       },
     })
+    findPage($)
     void syncQuietly($)
     $.clock.every(SYNC_EVERY_MS, () => syncQuietly($))
     void fetchQuietly($)
@@ -336,6 +339,7 @@ export const register: Register = on => {
 
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
+    void tellPage($)
     if (!EDITS.includes(e.tool) || ran.deny !== undefined || ran.isError) {
       return ran
     }
@@ -352,9 +356,11 @@ export const register: Register = on => {
       : ran
   }).catch((_, e, next) => next(e))
 
-  on('turn.complete', ($, e, next) => {
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    void tellPage($)
     void quietly($).then(() => syncQuietly($))
-    return next(e)
+    return done
   })
 
   on('command.run', { command: 'doom' }, async ($, e) => {

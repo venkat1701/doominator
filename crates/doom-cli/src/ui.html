@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>doom</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%2300463c'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%23c6f16b'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#eef2f0, #0b1412); --panel: light-dark(#fff, #111d1a); --raise: light-dark(#f4f7f5, #182723);
+  --ink: light-dark(#12211e, #e8f0ed); --soft: light-dark(#5a6b66, #93a8a1); --line: light-dark(#dfe7e3, #21332e);
+  --main: light-dark(#00463c, #c6f16b); --on-main: light-dark(#fff, #10211e); --tint: light-dark(#dcebe5, #1c3a32);
+  --need: light-dark(#b23a1a, #ff9a80); --need-bg: light-dark(#fdeee9, #33201b); --good: light-dark(#1f7a4d, #8fd6a8);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
+body { margin: 0; height: 100dvh; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: start }
+:focus-visible { outline: 2px solid var(--main); outline-offset: 2px }
+h1, h2, p { margin: 0; font-size: inherit }
+#app { height: 100%; display: grid; grid-template-columns: 290px minmax(0, 1fr) }
+#app.team { grid-template-columns: 290px minmax(0, 1fr) 300px }
+
+/* Agents */
+nav { display: flex; flex-direction: column; overflow: auto; padding: 18px 10px }
+.brand { display: flex; align-items: baseline; justify-content: space-between; padding: 0 10px 14px; font-weight: 650; font-size: 17px; letter-spacing: -.01em }
+.brand span { font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--soft) }
+.brand .need { color: var(--need); font-weight: 600 }
+.group { padding: 14px 10px 5px; font-size: 13px; color: var(--soft) }
+.agent { display: grid; grid-template-columns: 8px 1fr auto; column-gap: 11px; align-items: baseline; width: 100%; padding: 9px 10px; border-radius: 9px }
+.agent:hover { background: light-dark(#e3eae7, #14221e) }
+.agent[aria-current=true] { background: var(--panel); box-shadow: 0 1px 2px light-dark(#0f2a2318, #0006) }
+.agent b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.agent time { font-size: 12.5px; color: var(--soft) }
+.agent p { grid-column: 2 / -1; font-size: 13.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.agent.ask p { color: var(--need) }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: light-dark(#b7c4bf, #41564f); align-self: center }
+.busy .dot { background: var(--good); animation: breathe 1.8s ease-in-out infinite }
+.ask .dot { background: var(--need) }
+@keyframes breathe { 50% { opacity: .35 } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none !important } }
+
+/* Conversation */
+main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--panel); margin: 10px 10px 10px 0; border-radius: 14px; box-shadow: 0 1px 3px light-dark(#0f2a231c, #0006); overflow: hidden }
+.team main { margin-inline-end: 0 }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 22px; border-bottom: 1px solid var(--line) }
+header h1 { font-weight: 650; letter-spacing: -.01em }
+header p { font-size: 13.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+header div { flex: 1 }
+#back { display: none }
+.quiet { padding: 6px 13px; border-radius: 8px; font-size: 14px; color: var(--soft) }
+.quiet:hover { background: var(--raise); color: var(--ink) }
+#log { overflow: auto; padding: 26px 22px 12px; overflow-wrap: anywhere }
+#log > * { max-width: 720px; margin-inline: auto }
+.you { width: fit-content; margin: 22px 0 !important; margin-inline-start: auto !important; max-width: min(560px, 85%) !important; background: var(--tint); border-radius: 15px 15px 4px 15px; padding: 9px 15px; white-space: pre-wrap }
+#log > .row { display: flex }
+.said { margin-block: 12px }
+.said p + p, .said p + ul, .said ul + p, .said pre + p { margin-top: 10px }
+.said ul { margin: 6px 0; padding-inline-start: 20px }
+.said h2 { font-weight: 650; margin-top: 14px }
+code { font: .89em var(--mono); background: var(--raise); padding: 1.5px 5px; border-radius: 5px }
+pre { margin: 10px 0; padding: 12px 14px; background: var(--raise); border-radius: 9px; font: 13px/1.55 var(--mono); overflow: auto; white-space: pre-wrap }
+pre code { background: none; padding: 0; font-size: inherit }
+details { margin-block: 8px; color: var(--soft); font-size: 14px }
+summary { cursor: pointer; width: fit-content; max-width: 100%; list-style: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+summary::-webkit-details-marker { display: none }
+summary::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 10px 2px 2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: -45deg; transition: rotate .12s }
+details[open] summary::before { rotate: 45deg }
+details li { font: 13px/1.7 var(--mono) }
+details ul { margin: 5px 0 5px 18px; padding: 0; list-style: none }
+.live { display: flex; gap: 10px; align-items: center; color: var(--soft); font-size: 14px; margin-block: 14px }
+
+/* Asking and writing */
+footer { padding: 6px 22px 20px }
+footer > * { max-width: 720px; margin-inline: auto }
+#ask { background: var(--need-bg); border-radius: 13px; padding: 15px 17px; margin-bottom: 11px }
+#ask h2 { font-weight: 650 }
+#ask pre { background: var(--panel); max-height: 180px }
+.answers { display: flex; gap: 8px; align-items: center; margin-top: 12px }
+.solid { background: var(--main); color: var(--on-main); font-weight: 600; padding: 7px 17px; border-radius: 9px }
+.solid:hover { filter: brightness(1.12) }
+.plain { padding: 7px 15px; border-radius: 9px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line) }
+.plain:hover { background: var(--raise) }
+form { display: flex; align-items: end; gap: 8px; background: var(--raise); border-radius: 14px; padding: 7px 7px 7px 17px; box-shadow: inset 0 0 0 1px var(--line) }
+form:focus-within { box-shadow: inset 0 0 0 1.5px var(--main) }
+textarea { flex: 1; font: inherit; color: inherit; background: none; border: 0; outline: 0; resize: none; padding: 6px 0; max-height: 200px; field-sizing: content }
+textarea::placeholder { color: var(--soft) }
+#send:disabled { opacity: .35; cursor: default; filter: none }
+#oops { color: var(--need); font-size: 14px; padding: 8px 4px 0 }
+
+/* Team */
+aside { overflow: auto; padding: 24px 20px }
+aside h2 { font-weight: 650; margin-bottom: 14px }
+.person { padding-block: 13px; border-top: 1px solid var(--line) }
+.person .top { display: flex; justify-content: space-between; gap: 8px; font-weight: 600 }
+.person .top span { font-weight: 400; font-size: 13.5px; color: var(--soft) }
+.person.clash .top span { color: var(--need) }
+.person.clear .top span { color: var(--good) }
+.person p { font-size: 13.5px; color: var(--soft); margin-top: 6px; overflow-wrap: anywhere }
+.person .plain { margin-top: 11px; font-size: 14px }
+
+#empty { grid-column: 1 / -1; place-self: center; max-width: 480px; padding: 24px }
+#empty h1 { font-size: 27px; font-weight: 680; letter-spacing: -.02em; line-height: 1.2; margin-bottom: 10px }
+#empty p { color: var(--soft) }
+#empty pre { background: var(--panel); user-select: all }
+
+@media (max-width: 1080px) { #app.team { grid-template-columns: 260px minmax(0, 1fr) } #app { grid-template-columns: 260px minmax(0, 1fr) } aside { display: none } .team main { margin-inline-end: 10px } }
+@media (max-width: 720px) {
+  #app, #app.team { grid-template-columns: minmax(0, 1fr) } main, .team main { margin: 0; border-radius: 0 } #back { display: block }
+  #app:not(.reading) main { display: none } #app.reading nav { display: none }
+  header, footer, #log { padding-inline: 16px } textarea { font-size: 16px } .agent { padding-block: 12px }
+}
+</style>
+</head>
+<body>
+<div id="app" hidden>
+  <nav aria-label="Your agents"></nav>
+  <main>
+    <header><button id="back" class="quiet">Agents</button><div><h1></h1><p></p></div><button id="stop" class="quiet">Stop</button></header>
+    <section id="log" tabindex="-1" aria-label="Conversation"></section>
+    <footer>
+      <div id="ask" role="group" aria-label="Permission"></div>
+      <form><textarea rows="1" aria-label="Message"></textarea><button id="send" class="solid">Send</button></form>
+      <p id="oops" role="alert" hidden></p>
+    </footer>
+  </main>
+  <aside aria-label="Team"></aside>
+</div>
+<div id="empty" hidden></div>
+<script>
+'use strict'
+const $ = q => document.querySelector(q)
+const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k != null)); return n }
+
+// The address carries the secret once; after that this tab remembers it.
+if (location.hash.length > 1) { sessionStorage.doom = location.hash.slice(1); history.replaceState(null, '', '/') }
+const call = async (path, body) => {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Doom': sessionStorage.doom ?? '' }, body: body && JSON.stringify(body) })
+  const said = await r.json()
+  if (!r.ok) throw Object.assign(new Error(said.error ?? 'that did not work'), { code: r.status })
+  return said
+}
+
+let agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
+const box = $('textarea'), app = $('#app')
+const kind = a => a.ask || a.status === 'waiting' || a.people?.some(p => p.state === 'people') ? 'ask' : a.status === 'busy' ? 'busy' : 'idle'
+const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n')[0]
+const doing = a => a.ask ? 'Wants to: ' + a.ask.title.replace(/^Ran /, 'run ').replace(/^Edited /, 'edit ').replace(/^Wrote /, 'write ').replace(/^Read /, 'read ').replace(/^Used /, 'use ')
+  : a.status === 'waiting' ? 'Waiting for you in its terminal'
+  : kind(a) === 'ask' ? 'You and a teammate need to decide'
+  : a.status === 'busy' ? (a.items.at(-1)?.role === 'step' ? a.items.at(-1).text : 'Thinking') : last(a, 'you') ?? 'Ready for work'
+const ago = at => { const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d' }
+// Redraw a part only when what it shows has changed, so selections and
+// scrolling survive.
+const once = (part, value, draw) => { const now = JSON.stringify(value); if (drawn[part] !== now) { drawn[part] = now; draw() } }
+
+// Claude's words, built as nodes so nothing in them can become markup.
+const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map(t =>
+  t.length > 2 && t[0] === '`' && t.at(-1) === '`' ? el('code', { textContent: t.slice(1, -1) })
+  : t.length > 4 && t.startsWith('**') && t.endsWith('**') ? el('strong', {}, ...inline(t.slice(2, -2))) : t)
+const words = text => {
+  const out = el('div', { className: 'said' })
+  text.split(/^```.*$/m).forEach((part, i) => {
+    if (i % 2) return out.append(el('pre', { textContent: part.replace(/^\n|\n$/g, '') }))
+    for (const block of part.split(/\n{2,}/).filter(b => b.trim())) {
+      let list, para
+      for (const line of block.split('\n')) {
+        const item = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/), head = line.match(/^#+\s+(.*)/)
+        if (item) { para = null; if (!list) out.append(list = el('ul')); list.append(el('li', {}, ...inline(item[1]))) }
+        else if (head) { list = para = null; out.append(el('h2', {}, ...inline(head[1]))) }
+        else if (para) para.append(el('br'), ...inline(line))
+        else if (line.trim()) { list = null; out.append(para = el('p', {}, ...inline(line))) }
+      }
+    }
+  })
+  return out
+}
+const steps = (label, list, key) => {
+  const d = el('details', {}, el('summary', { textContent: label }), el('ul', {}, ...list.map(t => el('li', { textContent: t }))))
+  d.dataset.key = key; return d
+}
+
+const drawList = () => {
+  const need = agents.filter(a => kind(a) === 'ask').length
+  document.title = need ? `(${need}) doom` : 'doom'
+  const groups = [['ask', 'Needs you'], ['busy', 'Working'], ['idle', 'Ready']]
+  const twins = a => agents.filter(b => b.project === a.project).length > 1
+  once('list', [chosen, agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
+    const held = document.activeElement?.dataset?.id
+    $('nav').replaceChildren(
+      el('div', { className: 'brand' }, 'doom', el('span', need ? { className: 'need', textContent: `${need} need${need > 1 ? '' : 's'} you` } : { textContent: agents.some(a => kind(a) === 'busy') ? `${agents.filter(a => kind(a) === 'busy').length} working` : 'All quiet' })),
+      ...groups.flatMap(([k, name]) => {
+        const some = agents.filter(a => kind(a) === k)
+        return some.length ? [el('div', { className: 'group', textContent: name }), ...some.map(a => {
+          const b = el('button', { className: `agent ${k}`, onclick: () => choose(a.id, true) }, el('span', { className: 'dot' }),
+            el('b', { textContent: a.project + (twins(a) && a.branch ? `, ${a.branch}` : '') }), el('time', { textContent: ago(a.at) }), el('p', { textContent: doing(a) }))
+          b.dataset.id = a.id; b.setAttribute('aria-current', a.id === chosen); return b
+        })] : []
+      }))
+    if (held) $(`nav [data-id="${CSS.escape(held)}"]`)?.focus()
+  })
+}
+
+const drawAgent = a => {
+  $('header h1').textContent = a.project
+  $('header p').textContent = [a.branch, a.path.replace(/^\/(Users|home)\/[^/]+/, '~')].filter(Boolean).join(', ')
+  $('#stop').hidden = a.status !== 'busy'
+  const waiting = sending.get(a.id)?.filter(t => !a.items.some(i => i.role === 'you' && i.text.includes(t))) ?? []
+  sending.set(a.id, waiting)
+  once('log', [a.id, a.items, a.status, !!a.ask, waiting], () => {
+    const log = $('#log'), isNew = log.dataset.id !== a.id
+    const isLow = isNew || log.scrollHeight - log.scrollTop - log.clientHeight < 80
+    const open = new Set([...log.querySelectorAll('details[open]')].map(d => d.dataset.key))
+    const out = []
+    for (let i = 0; i < a.items.length; i++) {
+      const it = a.items[i]
+      if (it.role === 'step') {
+        const some = []; while (a.items[i]?.role === 'step') some.push(a.items[i++].text); i--
+        out.push(some.length === 1 ? steps(some[0], some, some[0]) : steps(`${some.at(-1)}, and ${some.length - 1} more`, some, some[0]))
+      } else if (it.role === 'you') out.push(el('div', { className: 'row' }, el('div', { className: 'you', textContent: it.text })))
+      else if (it.role === 'doom') out.push(steps('doom told this agent about a teammate', [it.text], it.text.slice(0, 80)))
+      else out.push(words(it.text))
+    }
+    waiting.forEach(t => out.push(el('div', { className: 'row' }, el('div', { className: 'you', textContent: t, style: 'opacity:.55' }))))
+    if (a.status === 'busy' && !a.ask) out.push(el('div', { className: 'live busy' }, el('span', { className: 'dot' }), 'Working'))
+    if (!out.length) out.push(el('p', { className: 'live', textContent: 'Nothing here yet. Give this agent something to do.' }))
+    log.replaceChildren(...out); log.dataset.id = a.id
+    log.querySelectorAll('details').forEach(d => { d.open = !isNew && open.has(d.dataset.key) })
+    if (isLow) log.scrollTop = log.scrollHeight
+  })
+  once('ask', [a.id, a.ask, a.status === 'waiting' && a.waitingFor], () => {
+    const card = $('#ask'); card.hidden = !a.ask && a.status !== 'waiting'
+    if (a.ask) {
+      const say = allow => act(() => call('/api/answer', { id: a.id, ask: a.ask.id, allow }))
+      card.replaceChildren(el('h2', { textContent: a.ask.tool === 'Bash' ? 'Run this command?' : /Edit|Write/.test(a.ask.tool) ? 'Change this file?' : `Allow ${a.ask.tool}?` }),
+        el('pre', { textContent: a.ask.detail }), el('div', { className: 'answers' },
+          el('button', { className: 'solid', textContent: 'Allow once', onclick: () => say(true) }), el('button', { className: 'plain', textContent: 'Don’t allow', onclick: () => say(false) })))
+    } else if (!card.hidden) card.replaceChildren(el('h2', { textContent: 'It has a question for you' }), el('p', { textContent: 'This one can only be answered in its terminal or the Claude app.' }))
+  })
+  box.placeholder = a.status === 'busy' ? 'Add something while it works' : 'What should it do?'
+  const names = { people: 'You both decide', clash: 'Clash', waiting: 'Agents talking', agreed: 'Agents agreed', clear: 'Clear' }
+  app.classList.toggle('team', !!a.people)
+  $('aside').hidden = !a.people
+  once('team', [a.id, a.people, a.me], () => $('aside').replaceChildren(el('h2', { textContent: 'Team' }),
+    ...(a.people?.length ? a.people.map(p => el('div', { className: `person ${/people|clash/.test(p.state) ? 'clash' : p.state}` },
+      el('div', { className: 'top' }, p.who, el('span', { textContent: names[p.state] })),
+      ...p.clashes.map(t => el('p', {}, ...inline(t))), ...p.said.map(t => el('p', {}, ...inline(t))),
+      p.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude about it', onclick: () => send(`My work clashes with ${p.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) }) : null))
+      : [el('p', { className: 'group', style: 'padding:0', textContent: 'Nobody else has joined this project yet.' })])))
+}
+
+const draw = () => {
+  if (!agents.some(a => a.id === chosen)) choose((agents.find(a => kind(a) === 'ask') ?? agents[0])?.id ?? null, false)
+  app.hidden = !agents.length; $('#empty').hidden = !!agents.length
+  if (!agents.length) return once('empty', 1, () => $('#empty').replaceChildren(el('h1', { textContent: 'No agents are running' }),
+    el('p', { textContent: 'Open Claude Code with doom in any project. It shows up here within a few seconds.' }), el('pre', { textContent: 'claude' })))
+  drawn.empty = null; drawList(); drawAgent(agents.find(a => a.id === chosen))
+}
+const fit = () => { $('#send').disabled = !box.value.trim() }
+const choose = (id, isRead) => {
+  if (chosen) drafts.set(chosen, box.value)
+  if (id !== chosen) { chosen = id; box.value = drafts.get(id) ?? ''; $('#oops').hidden = true; fit() }
+  if (isRead) { app.classList.add('reading'); draw(); if (matchMedia('(min-width: 721px)').matches) box.focus() }
+}
+const act = async what => { $('#oops').hidden = true; try { await what() } catch (e) { $('#oops').textContent = `Not done: ${e.message}`; $('#oops').hidden = false; return false } return true }
+const send = async text => {
+  const id = chosen
+  if (await act(() => call('/api/send', { id, text }))) { sending.set(id, [...(sending.get(id) ?? []), text]); draw(); $('#log').scrollTop = 1e9; return true }
+}
+
+$('form').onsubmit = async e => { e.preventDefault(); const text = box.value.trim(); if (!text) return; box.value = ''; fit(); if (!await send(text)) { box.value = text; fit() } }
+box.oninput = fit
+box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit() } if (e.key === 'Escape') box.blur() }
+$('#stop').onclick = () => act(() => call('/api/stop', { id: chosen }))
+$('#back').onclick = () => app.classList.remove('reading')
+// Outside the message box: arrows move between agents, / starts writing.
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target === box || app.hidden) return
+  if (e.key === '/') { e.preventDefault(); return box.focus() }
+  const by = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key]; if (!by) return
+  const order = [...document.querySelectorAll('.agent')].map(b => b.dataset.id)
+  e.preventDefault(); choose(order[(order.indexOf(chosen) + by + order.length) % order.length], false); draw()
+  $(`nav [data-id="${CSS.escape(chosen)}"]`)?.focus()
+})
+
+const closed = (title, text) => { agents = []; chosen = null; drawn = {}; app.hidden = true; $('#empty').hidden = false; $('#empty').replaceChildren(el('h1', { textContent: title }), el('p', { textContent: text }), el('pre', { textContent: 'doom ui' })) }
+;(async () => {
+  for (let version = 0; ;) {
+    try { ({ version, agents } = await call('/api/state?since=' + version)); draw() }
+    catch (e) {
+      if (e.code === 403) return closed('This address has expired', 'Open the page again from your terminal.')
+      closed('doom ui has stopped', 'Your agents are still running. Start the page again from your terminal.'); version = 0
+      await new Promise(r => setTimeout(r, 2000))
+    }
+  }
+})()
+setInterval(() => agents.length && drawList(), 30000)
+fit()
+</script>
+</body>
+</html>
