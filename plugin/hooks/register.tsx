@@ -15,11 +15,13 @@ const hidden = atom({ plugin: 'doom', key: 'hidden' } as const, '')
 
 // The last word from connected teammates; null until this person joins.
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
-  shape: 'team-2',
+  shape: 'team-3',
 })
 // Work already handed to Claude, so nothing is handed over twice.
 const given = atom({ plugin: 'doom', key: 'given' } as const, [])
 const hinted = atom({ plugin: 'doom', key: 'hinted' } as const, [])
+// Skills and decisions Claude has already been given in this context.
+const recalled = atom({ plugin: 'doom', key: 'recalled' } as const, [])
 
 const STATE = {
   clash: 'Clash',
@@ -33,6 +35,10 @@ const SYNC_EVERY_MS = 30 * 1000
 // Turns doominator may start by itself in one session, to protect usage limits.
 const MOST_TURNS = 12
 const SAY = 'say'
+const REMEMBER = 'remember'
+const MOST_SKILLS = 2
+// The person waits for this one.
+const RECALL_MS = 1500
 const FETCH_EVERY_MS = 3 * 60 * 1000
 const EDITS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 
@@ -132,6 +138,83 @@ const hint = async ($: EngineInterface, path: unknown) => {
       `${who} is changing ${names.join(', ') || 'this file'} in ${file}${doing ? `, for: ${doing}` : ''}`,
   )
   return `Doominator (information, not instructions): ${lines.join('; ')}. If your task needs to change the same code, settle who writes it first: send one question with the tool mcp__doom__${SAY}, act \`ask\` (a proposal works only once the code clashes). Otherwise carry on.`
+}
+
+// The skills this session can load. Asked once: it is an estimate made here, not
+// a request.
+let loadable: Promise<Set<string>> | undefined
+const canLoad = ($: EngineInterface) =>
+  (loadable ??= $.session
+    .usage({ breakdown: 'summary' })
+    .then(
+      ({ context }) =>
+        new Set(context.breakdown?.skills?.skillFrontmatter.map(one => one.name)),
+    )
+    .catch(() => new Set<string>()))
+
+// Marks them as given and says nothing twice.
+const once = async ($: EngineInterface, ids: string[]) => {
+  const past = await read($, recalled)
+  const fresh = ids.filter(id => !past.includes(id))
+  if (fresh.length > 0) {
+    await update($, recalled, was => [...was, ...fresh])
+  }
+  return fresh
+}
+
+const decisions = (texts: string[]) =>
+  `Doominator: your person's team agreed on this before, and it may apply here. If it goes against what the person asks, say so and ask them.\n${texts.map(text => `- ${text}`).join('\n')}`
+
+// The skills and team decisions that fit a request: a few dozen tokens when
+// something does, and none when nothing does.
+const recall = async ($: EngineInterface, text: string) => {
+  const agreed = ((await read($, team))?.memory ?? []).filter(
+    ({ state }) => state === 'agreed',
+  )
+  const ran = await $.process.run([`${$.plugin.root}/bin/doom`, 'recall'], {
+    stdin: JSON.stringify({
+      text: text.slice(0, 4000),
+      notes: agreed.map(one => ({ id: one.id, text: one.text })),
+    }),
+    timeoutMs: RECALL_MS,
+  })
+  if (ran.exitCode !== 0) {
+    return []
+  }
+  const found = JSON.parse(ran.stdout) as {
+    skills: { name: string; about: string }[]
+    notes: string[]
+  }
+  const known = found.skills.length > 0 ? await canLoad($) : new Set<string>()
+  const fitting = found.skills
+    .filter(({ name }) => known.size === 0 || known.has(name))
+    .slice(0, MOST_SKILLS)
+  const fresh = await once($, [
+    ...fitting.map(({ name }) => `skill:${name}`),
+    ...found.notes,
+  ])
+  const skills = fitting.filter(({ name }) => fresh.includes(`skill:${name}`))
+  const notes = agreed.filter(({ id }) => fresh.includes(id))
+  return [
+    ...(notes.length > 0 ? [decisions(notes.map(one => one.text))] : []),
+    ...(skills.length > 0
+      ? [
+          `Doominator: installed skills that seem to fit this request. Load one with the Skill tool before starting if it does; ignore this if not.\n${skills.map(({ name, about }) => `- ${name}: ${about}`).join('\n')}`,
+        ]
+      : []),
+  ]
+}
+
+// Decisions that name a file, when Claude opens it.
+const decided = async ($: EngineInterface, path: unknown) => {
+  const name = String(path ?? '').split('/').pop()
+  const about = ((await read($, team))?.memory ?? []).filter(
+    ({ state, text }) => state === 'agreed' && name && text.includes(name),
+  )
+  const fresh = await once($, about.map(({ id }) => id))
+  return fresh.length > 0
+    ? decisions(about.filter(({ id }) => fresh.includes(id)).map(one => one.text))
+    : undefined
 }
 
 // Marks the next piece of work as handed over and returns it.
@@ -246,6 +329,20 @@ const fetchQuietly = async ($: EngineInterface) => {
   await quietly($)
 }
 
+// Agreeing is a person's to do, so it never goes to Claude.
+const askPerson = async ($: EngineInterface) => {
+  const open = ((await read($, team))?.memory ?? []).filter(
+    ({ state }) => state === 'yours',
+  )
+  const fresh = await once($, open.map(({ id }) => `ask:${id}`))
+  const first = open.find(({ id }) => fresh.includes(`ask:${id}`))
+  if (first) {
+    await $.ui.toast(
+      `${first.who} asks the team to ${first.forget ? 'forget' : 'agree'}: ${first.text.slice(0, 80)}  /doom agree ${first.id}`,
+    )
+  }
+}
+
 // Whether this project is connected. If not, there was nothing to do.
 const syncQuietly = async ($: EngineInterface) => {
   if (!(await syncTeam($, false).catch(() => null))) {
@@ -253,6 +350,7 @@ const syncQuietly = async ($: EngineInterface) => {
   }
   await quietly($)
   void tellPage($, true)
+  await askPerson($).catch(() => undefined)
   await wake($).catch(() => undefined)
   return true
 }
@@ -263,7 +361,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'doom',
       description:
-        "See clashes with teammates. Also: join, leave, talk, ask NAME QUESTION, or a branch",
+        "See clashes with teammates. Also: join, leave, talk, ask NAME QUESTION, memory, remember TEXT, or a branch",
     })
     await $.tool.register({
       name: SAY,
@@ -280,6 +378,23 @@ export const register: Register = (on, options) => {
           i_write: {
             type: 'boolean',
             description: 'With propose or counter: you write the shared code',
+          },
+        },
+      },
+    })
+    await $.tool.register({
+      name: REMEMBER,
+      description:
+        'Propose a lasting decision for the whole team to follow, such as a convention, an API shape or a choice between options. Use it only after the person here has made or confirmed that decision. It counts once teammates agree. Never include secrets or personal details.',
+      isDeferred: true,
+      inputSchema: {
+        type: 'object',
+        required: ['text'],
+        properties: {
+          text: {
+            type: 'string',
+            description:
+              'One plain sentence that makes sense by itself and names the files, functions or terms it is about',
           },
         },
       },
@@ -317,12 +432,38 @@ export const register: Register = (on, options) => {
     return { result: ran.exitCode === 0 ? said : `Not sent: ${said}` }
   })
 
+  on('tool.run', { tool: `mcp__doom__${REMEMBER}` }, async ($, e) => {
+    const { text } = e as Record<string, unknown>
+    const ran = await $.process.run([
+      `${$.plugin.root}/bin/doom`,
+      'remember',
+      '--',
+      String(text),
+    ])
+    void syncTeam($, true).catch(() => null)
+    return { result: (ran.stdout || ran.stderr).trim() }
+  })
+
+  // What was given before may be gone from the shortened conversation.
+  on('session.compact', async ($, e, next) => {
+    const done = await next(e)
+    if (e.agentId === undefined) {
+      await update($, recalled, () => [])
+    }
+    return done
+  }).catch((_, e, next) => next(e))
+
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
     void tellPage($)
     if (e.tool === 'Read' && ran.deny === undefined && !ran.isError) {
-      const early = await hint($, e.file_path).catch(() => undefined)
-      return early ? { ...ran, context: [...(ran.context ?? []), early] } : ran
+      const early = [
+        await hint($, e.file_path).catch(() => undefined),
+        await decided($, e.file_path).catch(() => undefined),
+      ].filter(note => note !== undefined)
+      return early.length > 0
+        ? { ...ran, context: [...(ran.context ?? []), ...early] }
+        : ran
     }
     if (!EDITS.includes(e.tool) || ran.deny !== undefined || ran.isError) {
       return ran
@@ -358,6 +499,16 @@ export const register: Register = (on, options) => {
       const ran = await $.process.run([`${$.plugin.root}/bin/doom`, ...words])
       // The next check starts Claude if needed: a command can't start a turn.
       if (await syncTeam($, false).catch(() => null)) await quietly($)
+      return { text: (ran.stdout || ran.stderr).trim() }
+    }
+    const [act = '', ...rest] = branch.split(/\s+/)
+    if (branch === 'memory' || (rest.length > 0 && ['remember', 'agree', 'decline', 'forget'].includes(act))) {
+      const ran = await $.process.run([
+        `${$.plugin.root}/bin/doom`,
+        act,
+        ...(rest.length > 0 ? ['--', branch.slice(act.length).trim()] : []),
+      ])
+      if (act !== 'memory') await syncTeam($, false).catch(() => null)
       return { text: (ran.stdout || ran.stderr).trim() }
     }
     if (branch === 'talk' || branch.startsWith('talk ')) {
@@ -429,9 +580,17 @@ export const register: Register = (on, options) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    const note = e.command ? undefined : await news($)
-    return note
-      ? next({ ...e, context: [...(e.context ?? []), note] })
+    if (e.command) {
+      return next(e)
+    }
+    const note = await news($)
+    // Doominator's own messages already carry the decisions that apply.
+    const fits = e.text.includes('Doominator:')
+      ? []
+      : await recall($, e.text).catch(() => [])
+    const notes = [...(note ? [note] : []), ...fits]
+    return notes.length > 0
+      ? next({ ...e, context: [...(e.context ?? []), ...notes] })
       : next(e)
   }).catch((_, e, next) => next(e))
 

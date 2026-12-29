@@ -9,7 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     pub author: DeviceId,
+    /// Empty when it takes the versions it replaces out of memory.
     pub text: String,
+    pub replaces: BTreeSet<EventId>,
+    pub agreed: BTreeSet<DeviceId>,
     /// People whose agreement is still missing.
     pub awaiting: BTreeSet<DeviceId>,
 }
@@ -24,7 +27,7 @@ pub struct Claim {
 pub struct State {
     /// Agreed versions that no other agreed version replaces.
     pub memory: BTreeMap<EventId, Version>,
-    /// Versions still waiting for someone, unless already replaced.
+    /// Versions still waiting for someone, unless already replaced or declined.
     pub proposals: BTreeMap<EventId, Version>,
     /// Agreed versions that compete: each replaces the same earlier version
     /// without having replaced the other. All stay until people settle it.
@@ -46,8 +49,12 @@ impl State {
     fn read_memory(&mut self, log: &Log) {
         let mut versions = BTreeMap::new();
         let mut agreed_by: BTreeMap<EventId, BTreeSet<DeviceId>> = BTreeMap::new();
+        let mut declined = BTreeSet::new();
         for (id, author, payload) in facts(log) {
             match payload {
+                Payload::Decline { version } => {
+                    declined.insert((*version, author));
+                }
                 Payload::Memory {
                     replaces,
                     needs,
@@ -81,13 +88,22 @@ impl State {
             .filter(|id| awaiting(id).is_empty())
             .flat_map(&history)
             .collect();
-        for (&id, &(author, _, _, text)) in versions.iter().filter(|(id, _)| !replaced.contains(id))
+        for (&id, &(author, replaces, needs, text)) in
+            versions.iter().filter(|(id, _)| !replaced.contains(id))
         {
             let version = Version {
                 author,
                 text: text.clone(),
+                replaces: replaces.clone(),
+                agreed: agreed_by[&id].clone(),
                 awaiting: awaiting(&id),
             };
+            // Only someone who was asked, or the author, can stop it, and only
+            // before everyone has agreed.
+            let no = |who: &DeviceId| declined.contains(&(id, *who));
+            if !version.awaiting.is_empty() && (no(&author) || needs.iter().any(no)) {
+                continue;
+            }
             let place = if version.awaiting.is_empty() {
                 &mut self.memory
             } else {
@@ -242,6 +258,21 @@ mod tests {
         let state = State::of(&a);
         assert!(state.conflicts.is_empty());
         assert_eq!(state.memory.keys().collect::<Vec<_>>(), vec![&settled]);
+    }
+
+    #[test]
+    fn someone_who_was_asked_can_stop_a_proposal() {
+        let mut log = Log::new(SPACE);
+        let id = add(&mut log, 0, memory(&[], &[1, 2], "use cents")).id();
+        add(&mut log, 3, Payload::Decline { version: id });
+        assert_eq!(State::of(&log).proposals.len(), 1, "nobody asked them");
+        add(&mut log, 1, Payload::Decline { version: id });
+        assert!(State::of(&log).proposals.is_empty());
+        // It is too late once everyone has agreed.
+        let id = add(&mut log, 0, memory(&[], &[1], "use euros")).id();
+        add(&mut log, 1, Payload::Approve { version: id });
+        add(&mut log, 1, Payload::Decline { version: id });
+        assert!(State::of(&log).memory.contains_key(&id));
     }
 
     #[test]

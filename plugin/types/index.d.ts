@@ -30,6 +30,16 @@ export type Link = {
   said: { from: string; act: string; text: string }[]
 }
 
+/** Something the team decided, or was asked to. */
+export type Memo = {
+  id: string
+  text: string
+  who: string
+  state: 'agreed' | 'yours' | 'waiting'
+  waiting: string[]
+  forget: boolean
+}
+
 /** What `doom sync --json` prints. */
 export type Team = {
   me: string
@@ -51,6 +61,7 @@ export type Team = {
     said: string[]
   }[]
   links: Link[]
+  memory: Memo[]
   todo: { id: string; kind: string; who: string; text: string }[]
 }
 
@@ -62,6 +73,7 @@ declare module 'claude-code' {
       team: Shaped<Team | null>
       given: string[]
       hinted: string[]
+      recalled: string[]
       spent: Shaped<Spent>
       hidden: string
       picked: string

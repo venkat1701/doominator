@@ -308,6 +308,16 @@ impl Hub {
                 }
                 agent.orders.push(order);
             }
+            "/api/memory" => {
+                let act = body["act"].as_str().unwrap_or_default();
+                let what = body["what"].as_str().unwrap_or_default().trim();
+                if !["remember", "agree", "decline", "forget"].contains(&act) || what.is_empty() {
+                    return (400, json!({ "error": "write something first" }));
+                }
+                agent
+                    .orders
+                    .push(json!({ "kind": "memory", "act": act, "what": what }));
+            }
             "/api/stop" => agent.orders.push(json!({ "kind": "stop" })),
             "/api/answer" => match (&mut agent.ask, body["allow"].as_bool()) {
                 (Some(ask), Some(allow)) if ask.ask["id"] == body["ask"] => {

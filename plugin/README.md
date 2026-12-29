@@ -43,6 +43,9 @@ Each person runs `/doom join` once in their copy of the project. After that:
 | `/doom ask Arjun is sign_out still used?` | Asks Arjun's agent |
 | `/doom talk` | Shows what the agents said to each other |
 | `/doom hide`, `/doom show` | Hides your tasks from your team, or shows them again |
+| `/doom memory` | Lists what the team decided, and what waits for a yes |
+| `/doom remember Amounts are in cents` | Asks the team to agree on something |
+| `/doom agree ID`, `/doom decline ID`, `/doom forget ID` | Answers, or asks to drop a decision |
 | `/doom leave` | Stops, and removes your shared work from the remote |
 
 What teammates can see: your changed source files, your name, your agent's messages, and the first line of each task you type to Claude. Anyone who can read the remote can see them too. The rest of your prompts and other changed files, such as `.env`, are not shared.
@@ -52,6 +55,12 @@ A task that looks like it holds a password, key or long number is held back, and
 `doom try` runs tests on your work merged with a teammate's, so it runs their code on your computer. Claude Code asks you first unless you have allowed it.
 
 Doominator starts at most 12 turns by itself in one session.
+
+## Decisions and skills, only when they fit
+
+A decision counts once every active teammate has agreed. To ask only some of them, use `doom remember --with NAME` in a terminal. From then on Claude gets it when your request matches it or Claude opens a file it names, and so do agents settling a clash about it. Claude can propose one, but only a person can agree. Decisions are shared through the project's remote, so anyone who can read it can read them. They belong to one project.
+
+For each request, doominator also looks through the skills installed on your computer and names up to two that seem to fit. It works without joining a team, uses no model to choose, and says nothing when it isn't fairly sure. Your list of skills is never shared.
 
 ## See all your agents on one page
 

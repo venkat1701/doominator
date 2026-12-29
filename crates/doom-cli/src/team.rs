@@ -9,9 +9,11 @@ use crate::compare::{Comparison, Snapshot};
 use crate::doing::{Doing, first_line, looks_secret};
 use crate::git::{Error, Ref, Repo, Work};
 use crate::line;
+use crate::recall::relevant;
 use clap::ValueEnum;
 use doom_core::event::{Act, DeviceId, Event, EventId, MAX_SIZE, Payload, SpaceId};
 use doom_core::log::Log;
+use doom_core::state::State as Facts;
 use doom_core::talk::{State, Talk, messages, talks};
 use doom_map::{Clash, Effect, Level};
 use ed25519_dalek::SigningKey;
@@ -26,6 +28,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const SPACE_CONTEXT: &str = "doominator 2026-12 space id v1";
 const RECENT_SECONDS: i64 = 14 * 86_400;
 const MAX_TEXT: usize = 2_000;
+const MAX_MEMO: usize = 300;
 const MOST_FILES: usize = 40;
 const MOST_NAMES: usize = 6;
 /// How many teammates are also compared with each other. The work grows with
@@ -68,6 +71,7 @@ struct Report {
     people: Vec<Person>,
     /// Every two people whose work meets, or did.
     links: Vec<Link>,
+    memory: Vec<Memo>,
     todo: Vec<Todo>,
 }
 
@@ -104,6 +108,19 @@ struct Said {
     from: String,
     act: &'static str,
     text: String,
+}
+
+/// Something the team decided, or has been asked to.
+#[derive(Clone, Serialize)]
+struct Memo {
+    id: String,
+    text: String,
+    who: String,
+    /// `agreed`, `yours` when this person has to say, or `waiting` for others.
+    state: &'static str,
+    waiting: Vec<String>,
+    /// It would take `text` out of memory.
+    forget: bool,
 }
 
 /// A file someone is changing, and the named pieces in it.
@@ -234,6 +251,85 @@ pub fn doing(text: Option<&str>, hide: bool, show: bool, typed: bool) -> Result<
                 .into()
         }
         None => "Your team sees no task yet.\n".into(),
+    })
+}
+
+/// Propose something for the team to remember. It counts once everyone asked
+/// agrees: the people named in `with`, or all who are active.
+pub fn remember(text: &str, with: &[String]) -> Result<String, Error> {
+    let mut space = Space::open(Repo::open()?)?;
+    let refs = space.refs()?;
+    space.load(&refs)?;
+    if looks_secret(text) {
+        return Err(Error::Refused(
+            "that looks like it holds a password or key, so it was not shared".into(),
+        ));
+    }
+    if text.chars().count() > MAX_MEMO {
+        return Err(Error::Refused(format!(
+            "keep it under {MAX_MEMO} characters"
+        )));
+    }
+    let text = one_line(text);
+    if text.is_empty() {
+        return Err(Error::Refused("say what to remember".into()));
+    }
+    if space.memory().iter().any(|m| m.text == text && !m.forget) {
+        return Err(Error::Refused("the team already has that".into()));
+    }
+    let needs = space.asked(&refs, with)?;
+    space.propose(BTreeSet::new(), needs, text)
+}
+
+/// Propose to take a decision out of memory. Those who agreed to it are asked.
+pub fn forget(id: &str) -> Result<String, Error> {
+    let mut space = Space::open(Repo::open()?)?;
+    let refs = space.refs()?;
+    space.load(&refs)?;
+    let facts = Facts::of(&space.log);
+    let version = one_memo(facts.memory.keys(), id)?;
+    let active: BTreeSet<DeviceId> = space.asked(&refs, &[])?;
+    // Someone who has left must not keep it here forever.
+    let needs = &facts.memory[&version].agreed & &active;
+    space.propose(BTreeSet::from([version]), needs, String::new())
+}
+
+pub fn decide(id: &str, agree: bool) -> Result<String, Error> {
+    let mut space = Space::open(Repo::open()?)?;
+    space.load(&space.refs()?)?;
+    let facts = Facts::of(&space.log);
+    let all: BTreeMap<_, _> = facts.proposals.iter().chain(&facts.memory).collect();
+    let version = one_memo(all.keys().copied(), id)?;
+    space.record(if agree {
+        Payload::Approve { version }
+    } else if facts.proposals.contains_key(&version) {
+        Payload::Decline { version }
+    } else {
+        return Err(Error::Refused(
+            "that is already decided; use `doom forget`".into(),
+        ));
+    })?;
+    space.share()?;
+    Ok(if agree { "Agreed.\n" } else { "Declined.\n" }.into())
+}
+
+pub fn memory() -> Result<String, Error> {
+    let mut space = Space::open(Repo::open()?)?;
+    space.load(&space.refs()?)?;
+    let mut out = String::new();
+    for m in space.memory() {
+        let what = if m.forget { "Forget: " } else { "" };
+        let state = match m.state {
+            "agreed" => String::new(),
+            "yours" => format!("  ({} asks you: doom agree {})", m.who, m.id),
+            _ => format!("  (waiting for {})", m.waiting.join(", ")),
+        };
+        let _ = writeln!(out, "{}  {what}{}{state}", m.id, m.text);
+    }
+    Ok(if out.is_empty() {
+        "Nothing decided yet. To add something: doom remember \"...\"\n".into()
+    } else {
+        out
     })
 }
 
@@ -807,6 +903,19 @@ impl Space {
                 said: said[said.len().saturating_sub(4)..].to_vec(),
             });
         }
+        let memory = self.memory();
+        let agreed = || memory.iter().filter(|m| m.state == "agreed");
+        for one in &mut todo {
+            let fit = relevant(&one.text, agreed().map(|m| (&*m.text, &*m.text)));
+            for (i, text) in fit.into_iter().take(2).enumerate() {
+                let title = if i == 0 {
+                    "\nWhat the team decided before, which may apply:"
+                } else {
+                    ""
+                };
+                let _ = write!(one.text, "{title}\n- {text}");
+            }
+        }
         let mine = view.peers.iter();
         let mine = mine.map(|peer| (self.me(), peer.device, peer.about.clone()));
         let links = mine
@@ -815,6 +924,7 @@ impl Space {
             .collect();
         Report {
             links,
+            memory,
             device: short(self.me()),
             me: self.names.get(&self.me()).cloned().unwrap_or_default(),
             root: self.repo.root().display().to_string(),
@@ -824,6 +934,105 @@ impl Space {
             people,
             todo,
         }
+    }
+
+    /// Everyone active but me, or only those named.
+    fn asked(&self, refs: &[Ref], with: &[String]) -> Result<BTreeSet<DeviceId>, Error> {
+        let active = devices(refs, "work").filter(|(device, one)| {
+            *device != self.me() && is_recent(one) && self.names.contains_key(device)
+        });
+        let active: Vec<DeviceId> = active.map(|(device, _)| device).collect();
+        if with.is_empty() {
+            return Ok(active.into_iter().collect());
+        }
+        let mut out = BTreeSet::new();
+        for name in with {
+            let mut same = active
+                .iter()
+                .filter(|device| self.names[device].eq_ignore_ascii_case(name));
+            match (same.next(), same.next()) {
+                (Some(device), None) => out.insert(*device),
+                (None, _) => return Err(Error::Refused(format!("nobody active is called {name}"))),
+                _ => return Err(Error::Refused(format!("two people are called {name}"))),
+            };
+        }
+        Ok(out)
+    }
+
+    fn propose(
+        &mut self,
+        replaces: BTreeSet<EventId>,
+        needs: BTreeSet<DeviceId>,
+        text: String,
+    ) -> Result<String, Error> {
+        let names: Vec<String> = needs.iter().map(|d| self.called(*d)).collect();
+        self.record(Payload::Memory {
+            replaces,
+            needs,
+            text,
+        })?;
+        self.share()?;
+        Ok(if names.is_empty() {
+            "Done.\n".into()
+        } else {
+            format!("Asked {}. It counts once they agree.\n", names.join(", "))
+        })
+    }
+
+    fn called(&self, device: DeviceId) -> String {
+        self.names
+            .get(&device)
+            .cloned()
+            .unwrap_or_else(|| short(device))
+    }
+
+    /// What this person's agent may rely on, and what still needs a yes.
+    fn memory(&self) -> Vec<Memo> {
+        let facts = Facts::of(&self.log);
+        let me = self.me();
+        let text = |id: &EventId| {
+            let version = facts.memory.get(id).or_else(|| facts.proposals.get(id));
+            version.map(|v| v.text.clone())
+        };
+        let mut out: Vec<Memo> = facts
+            .memory
+            .iter()
+            .chain(&facts.proposals)
+            .filter_map(|(id, version)| {
+                // The author chooses who is asked, so one person's word alone
+                // never reaches someone else's agent.
+                let alone = version.awaiting.is_empty()
+                    && version.agreed.len() < 2
+                    && !version.agreed.contains(&me);
+                let state = if alone || version.awaiting.contains(&me) {
+                    "yours"
+                } else if version.awaiting.is_empty() {
+                    "agreed"
+                } else {
+                    "waiting"
+                };
+                let forget = version.text.is_empty();
+                if forget && state == "agreed" {
+                    return None;
+                }
+                let text = if forget {
+                    version.replaces.iter().find_map(text)?
+                } else {
+                    version.text.clone()
+                };
+                Some(Memo {
+                    id: hex(&id.0)[..8].to_owned(),
+                    text: one_line(&text),
+                    who: self.called(version.author),
+                    state,
+                    waiting: version.awaiting.iter().map(|d| self.called(*d)).collect(),
+                    forget,
+                })
+            })
+            .collect();
+        let order = ["yours", "waiting", "agreed"];
+        out.sort_by_key(|m| (order.iter().position(|o| *o == m.state), m.id.clone()));
+        out
     }
 
     /// How two agents are getting on, from what they said and what still
@@ -1059,6 +1268,22 @@ fn about(found: &[Clash], conflicts: Vec<String>) -> BTreeSet<String> {
     let files = conflicts.into_iter();
     let files = files.filter(|file| !found().any(|c| c.path == *file));
     named.chain(files.map(|file| plain(&file, 300))).collect()
+}
+
+fn one_memo<'a>(ids: impl Iterator<Item = &'a EventId>, id: &str) -> Result<EventId, Error> {
+    let mut same = ids.filter(|one| id.len() >= 4 && hex(&one.0).starts_with(id));
+    match (same.next(), same.next()) {
+        (Some(one), None) => Ok(*one),
+        _ => Err(Error::Refused(format!(
+            "no decision is called {id}; `doom memory` lists them"
+        ))),
+    }
+}
+
+/// A decision goes into many agents' context, so it stays one short line.
+fn one_line(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    plain(&words.join(" "), MAX_MEMO)
 }
 
 fn short(device: DeviceId) -> String {
