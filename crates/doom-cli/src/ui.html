@@ -108,7 +108,6 @@ textarea { flex: 1; font: inherit; color: var(--ink); background: none; border: 
 textarea::placeholder { color: var(--soft) }
 #send { width: 40px; height: 40px; padding: 0; justify-content: center }
 #send:disabled { background: var(--lift); color: var(--soft); cursor: default }
-#oops { color: var(--ink); padding: 9px 20px 0 }
 
 /* Everyone, on one page */
 .team-link { display: flex; align-items: center; gap: 14px; width: 100%; padding: 11px 12px; border-radius: var(--r) }
@@ -179,7 +178,23 @@ button.one:hover { background: var(--lift) }
 button.one { width: 100% }
 .one[aria-pressed=true] { background: var(--lift) }
 
-/* What the team decided */
+#oops { position: fixed; z-index: 9; top: 16px; left: 50%; translate: -50%; width: max-content; max-width: min(560px, calc(100vw - 32px)); background: var(--ink); color: var(--bg); border-radius: var(--r); padding: 11px 18px; overflow-wrap: anywhere }
+#oops[hidden] { display: none }
+
+/* A new agent */
+.new { display: grid; grid-template-columns: minmax(0, 520px) minmax(0, 1fr); gap: 60px; align-items: center; min-height: 100% }
+.new canvas { width: 100%; max-width: 420px; aspect-ratio: 1; justify-self: center }
+.new form { display: grid; gap: 8px; justify-items: start; background: none; padding: 0; border-radius: 0 }
+.new label { font-weight: 550; margin-top: 14px }
+#where, #task { width: 100%; max-height: none; font: inherit; color: var(--ink); background: var(--raise); border: 0; border-radius: var(--r); padding: 13px 16px }
+#where { appearance: none; text-overflow: ellipsis; padding-inline-end: 44px; background: var(--raise) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' fill='%23a3a3ad'%3E%3Ccircle cx='.7' cy='2' r='.55'/%3E%3Ccircle cx='2.1' cy='3.4' r='.55'/%3E%3Ccircle cx='3.5' cy='4.8' r='.55'/%3E%3Ccircle cx='4.9' cy='3.4' r='.55'/%3E%3Ccircle cx='6.3' cy='2' r='.55'/%3E%3C/svg%3E") no-repeat right 16px center / 15px }
+#task { resize: none; min-height: 150px; field-sizing: content }
+.new .solid { margin: 12px 0 4px } .new .solid:disabled { background: var(--lift); color: var(--soft) }
+.new summary { color: var(--soft); cursor: pointer } .new pre { user-select: all; margin-top: 8px }
+.team-link .need { margin-inline-start: auto; background: var(--call); color: #fff; border-radius: 99px; padding: 2px 11px; font-size: 13px }
+@media (max-width: 1080px) { .new { grid-template-columns: minmax(0, 560px); align-items: start } .new canvas { display: none } }
+
+/* Memory */
 .memory { margin: 26px 0 }
 .memory form { margin-top: 10px }
 .memo { display: flex; align-items: center; gap: 14px; background: var(--raise); border-radius: var(--r); padding: 12px 18px; margin-top: 8px; color: var(--body) }
@@ -225,18 +240,18 @@ aside > h2 { padding: 0 14px 12px }
   <nav aria-label="Your agents"></nav>
   <main>
     <canvas id="mist" aria-hidden="true"></canvas>
-    <header><button id="back" class="quiet">Agents</button><div><h1 class="name"></h1><p></p></div><button id="stop" class="quiet">Stop</button></header>
+    <header><button id="back" class="quiet">Agents</button><div><h1 class="name"></h1><p></p></div><button id="stop" class="quiet">Stop</button><button id="close" class="quiet" title="Ends this agent. Claude Code keeps the conversation.">Close agent</button></header>
     <section id="log" tabindex="-1" aria-label="Conversation"></section>
     <section id="board" aria-label="Team"></section>
     <footer>
       <div id="ask" role="group" aria-label="Permission"></div>
       <form><textarea rows="1" aria-label="Message"></textarea><button id="send" class="solid" aria-label="Send"></button></form>
-      <p id="oops" role="alert" hidden></p>
     </footer>
   </main>
   <aside aria-label="Team"></aside>
 </div>
 <div id="empty" hidden></div>
+<p id="oops" role="alert" hidden></p>
 <script>
 'use strict'
 const $ = q => document.querySelector(q)
@@ -352,14 +367,13 @@ const call = async (path, body) => {
   return said
 }
 
-let isBoard = false, start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
+let view = '', own = null, expected = null, projects = null, start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
 const box = $('textarea'), app = $('#app')
-const kind = a => a.ask || a.status === 'waiting' || a.people?.some(p => p.state === 'people') || a.memory?.some(m => m.state === 'yours') ? 'ask' : a.status === 'busy' ? 'busy' : 'idle'
+const kind = a => a.ask || a.status === 'waiting' || a.people?.some(p => p.state === 'people') ? 'ask' : a.status === 'busy' ? 'busy' : 'idle'
 const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n')[0]
 const doing = a => a.ask ? 'Wants to: ' + a.ask.title.replace(/^Ran /, 'run ').replace(/^Edited /, 'edit ').replace(/^Wrote /, 'write ').replace(/^Read /, 'read ').replace(/^Used /, 'use ')
   : a.status === 'waiting' ? 'Waiting for you in its terminal'
   : a.people?.some(p => p.state === 'people') ? 'You and a teammate need to decide'
-  : kind(a) === 'ask' ? 'A team decision needs your answer'
   : a.status === 'busy' ? (a.items.at(-1)?.role === 'step' ? a.items.at(-1).text : 'Thinking') : last(a, 'you') ?? 'Ready for work'
 const ago = at => { const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d' }
 // Redraw a part only when what it shows has changed, so selections and
@@ -392,22 +406,29 @@ const steps = (label, list, key) => {
   d.dataset.key = key; return d
 }
 
+const unanswered = () => [...(own?.memory ?? []), ...shared().flatMap(a => a.memory ?? [])].filter(m => m.state === 'yours').length
+const show = name => { view = name; app.classList.add('reading'); draw() }
+const link = (name, icon, title, more = '', isCall = false) => {
+  const b = el('button', { className: 'team-link', onclick: () => show(name) }, dots(icon, 22), el('span', { className: 'name', textContent: title }), more ? el('span', { className: isCall ? 'count need' : 'small', textContent: more }) : null)
+  b.setAttribute('aria-current', view === name); return b
+}
 const drawList = () => {
-  const need = agents.filter(a => kind(a) === 'ask').length
+  const open = unanswered(), need = agents.filter(a => kind(a) === 'ask').length + open
   document.title = need ? `(${need}) doom` : 'doom'
   const groups = [['ask', 'Needs you'], ['busy', 'Working'], ['idle', 'Ready']]
   const twins = a => agents.filter(b => b.project === a.project).length > 1
-  once('list', [chosen, isBoard, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
+  once('list', [chosen, view, open, own?.memory.length, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
     const held = document.activeElement?.dataset?.id
     $('nav').replaceChildren(
       el('div', { className: 'brand name' }, dots('doom', 32), 'doom', el('span', need ? { className: 'count need', textContent: `${need} need${need > 1 ? '' : 's'} you` } : { className: 'count', textContent: agents.some(a => kind(a) === 'busy') ? `${agents.filter(a => kind(a) === 'busy').length} working` : 'All quiet' })),
-      shared().length ? (() => { const b = el('button', { className: 'team-link', onclick: () => { isBoard = true; app.classList.add('reading'); draw() } }, dots('team', 22), el('span', { className: 'name', textContent: 'Team' }), el('span', { className: 'small', textContent: crowd() })); b.setAttribute('aria-current', isBoard); return b })() : '',
+      link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', crowd()) : '',
+      link('memory', 'told', 'Memory', open ? `${open} to answer` : '', open),
       ...groups.flatMap(([k, name]) => {
         const some = agents.filter(a => kind(a) === k)
         return some.length ? [el('div', { className: 'group', textContent: name }), ...some.map(a => {
           const b = el('button', { className: `agent ${k}`, onclick: () => choose(a.id, true) }, dots(k, 32, a.id),
             el('b', { className: 'name', textContent: a.project + (twins(a) && a.branch ? `, ${a.branch}` : '') }), el('time', { textContent: ago(a.at) }), el('p', { textContent: doing(a) }))
-          b.dataset.id = a.id; b.setAttribute('aria-current', !isBoard && a.id === chosen); return b
+          b.dataset.id = a.id; b.setAttribute('aria-current', !view && a.id === chosen); return b
         })] : []
       }))
     if (held) $(`nav [data-id="${CSS.escape(held)}"]`)?.focus()
@@ -486,31 +507,71 @@ const drawHow = a => {
     el('ol', { className: 'track' }, ...steps.map((t, i) => el('li', { className: `${i < now ? 'past' : i === now ? 'now' : ''}${i === now && l.isYours ? ' call' : ''}`, textContent: t }))),
     ...(who ? who.clashes.map(t => el('p', {}, ...inline(t))) : l.about.map(t => { const [path, name] = t.split('#'); return el('p', {}, name ? 'Both need ' : 'Both change ', el('code', { textContent: name || path }), name ? ` in ${path}` : '') })),
     l.said.length ? el('div', { className: 'talk' }, ...l.said.map(s => el('p', { className: s.from === l.between[0] ? 'right' : '' }, el('span', { className: 'small', textContent: `${its(s.from)} ${s.act === 'done' ? 'is done' : s.act}` }), ...inline(s.text)))) : null,
-    who && who.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude about this', onclick: () => { chosen = a.id; isBoard = false; draw(); send(`My work clashes with ${who.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) } }) : null)
+    who && who.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude about this', onclick: () => { chosen = a.id; view = ''; draw(); send(`My work clashes with ${who.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) } }) : null)
 }
 // Decisions wait here for a person, never for an agent.
-const drawMemory = a => {
-  const tell = (act_, what) => act(() => call('/api/memory', { id: a.id, act: act_, what })), list = a.memory ?? []
-  const input = el('input', { placeholder: 'Add something the whole team should follow', maxLength: 300, ariaLabel: 'A decision for the team' })
-  input.dataset.key = `memo ${a.id}`
-  return el('section', { className: 'memory' }, el('h2', { className: 'name', style: 'margin:0', textContent: 'What the team decided' }),
-    el('p', { className: 'small', textContent: 'Everyone’s Claude gets these when they fit the task.' }),
+const memos = (key, title, about, list, hint, add, tell, more) => {
+  const input = el('input', { placeholder: hint, maxLength: 300, ariaLabel: hint })
+  input.dataset.key = `memo ${key}`
+  return el('section', { className: 'memory' }, el('h2', { className: 'name', style: 'margin:0', textContent: title }), el('p', { className: 'small', textContent: about }),
     ...list.map(m => el('div', { className: `memo ${m.state}` },
       el('p', {}, m.state === 'agreed' ? null : el('span', { className: 'small', textContent: m.state === 'yours' ? `${m.who} asks the team to ${m.forget ? 'forget this' : 'agree'}` : `Waiting for ${m.waiting.join(' or ')}${m.forget ? ' to forget this' : ''}` }), ...inline(m.text)),
       ...(m.state === 'yours' ? [el('button', { className: 'solid', textContent: 'Agree', onclick: () => tell('agree', m.id) }), el('button', { className: 'plain', textContent: 'Decline', onclick: () => tell('decline', m.id) })]
         : m.state === 'agreed' && !list.some(o => o.forget && o.text === m.text) ? [el('button', { className: 'link', style: 'margin:0', textContent: 'Forget', onclick: () => tell('forget', m.id) })] : []))),
-    el('form', { className: 'share', onsubmit: async e => { e.preventDefault(); if (input.value.trim() && await tell('remember', input.value)) input.value = '' } }, input, el('button', { className: 'plain', textContent: 'Propose' })))
+    el('form', { className: 'share', onsubmit: async e => {
+      e.preventDefault(); const what = input.value.trim(), b = e.target.querySelector('button'); if (!what) return
+      b.disabled = true; if (await tell(add[1], what)) input.value = ''; b.disabled = false
+    } }, input, el('button', { className: 'plain', textContent: add[0] })), more)
 }
-const drawBoard = () => {
+const drawMemory = () => {
+  $('header h1').textContent = 'Memory'; $('header p').textContent = 'What Claude is told, only when it fits the task'
+  if (document.activeElement?.matches('#board input') && document.activeElement.value) return
+  once('board', ['memory', own, shared().map(a => [a.root, a.memory])], () => {
+    const held = document.activeElement?.dataset?.key, mine = (act_, what) => act(() => call('/api/own', { act: act_, what })), list = own?.memory ?? []
+    $('#board').replaceChildren(
+      memos('me', 'Only you', 'Used in all your projects. Never sent to teammates.', list.filter(m => m.scope === 'me'), 'Something your own Claude should know', ['Save', 'note'], mine),
+      own?.connected
+        ? memos('all', 'Every project', 'Shared with everyone who is connected. One other yes is enough.', list.filter(m => m.scope === 'everywhere'), 'Something to follow in every project', ['Propose', 'remember'], mine, el('button', { className: 'link', style: 'margin-top:12px', textContent: 'Disconnect', onclick: () => mine('disconnect', '') }))
+        : memos('connect', 'Every project', 'To share decisions across projects, connect a private Git repository your team can all reach. Anyone who can read it sees your name and the decisions. No code goes there.', [], 'git@github.com:your-team/decisions.git', ['Connect', 'connect'], mine),
+      ...shared().map(a => memos(a.root, a.project, 'Shared with this project’s team. One other yes is enough.', a.memory ?? [], 'Something to follow in this project', ['Propose', 'remember'], (act_, what) => act(() => call('/api/memory', { id: a.id, act: act_, what })))))
+    if (held) $(`#board [data-key="${CSS.escape(held)}"]`)?.focus()
+  })
+}
+// Starts a session that needs no terminal. Claude Code keeps it running.
+const drawNew = () => {
+  $('header h1').textContent = 'New agent'; $('header p').textContent = 'It starts right away, without a terminal'
+  if (!projects) { projects = []; call('/api/projects', {}).then(r => { projects = r.projects; drawn.board = null; draw() }).catch(() => {}) }
+  once('board', ['new', projects, start], () => {
+    const pick_ = el('select', { id: 'where' }, ...projects.map(p => el('option', { value: p.path, textContent: `${p.name}   ${p.path.replace(/^\/(Users|home)\/[^/]+/, '~')}` })))
+    const task = el('textarea', { id: 'task', rows: 5, placeholder: 'Add a refund button to the order page' }), go = el('button', { className: 'solid', textContent: 'Start agent', disabled: true }), busy = el('p', { className: 'small' })
+    const here = agents.find(a => a.id === chosen)
+    if (here && projects.some(p => p.path === (here.root ?? here.path))) pick_.value = here.root ?? here.path
+    const check = () => {
+      go.disabled = !task.value.trim() || !pick_.value
+      busy.textContent = agents.some(a => a.path === pick_.value || a.root === pick_.value) ? 'Another agent is open in this project. Both would edit the same files.' : ''
+    }
+    task.oninput = pick_.onchange = check; check()
+    task.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.target.form.requestSubmit() } }
+    $('#board').replaceChildren(el('div', { className: 'new' }, el('form', { onsubmit: async e => {
+      e.preventDefault(); go.disabled = true; go.textContent = 'Starting'
+      if (await act(async () => { expected = (await call('/api/start', { path: pick_.value, task: task.value })).id })) task.value = ''
+      go.textContent = expected ? 'Waiting for it to appear' : 'Start agent'; if (!expected) check()
+    } }, el('label', { htmlFor: 'where', textContent: 'Project' }), pick_, busy, el('label', { htmlFor: 'task', textContent: 'What should it do?' }), task, go,
+      el('p', { className: 'small', textContent: 'It asks you here before doing anything your Claude settings don’t allow. It uses your Claude limits.' }),
+      el('details', {}, el('summary', { textContent: 'Is a project missing?' }), el('p', { className: 'small', textContent: 'Only folders you have told Claude Code you trust are listed. Open yours once in a terminal with this:' }), el('pre', { textContent: start }))), dither('globe', 5, '#ededf0')))
+    if (matchMedia('(min-width: 721px)').matches) task.focus()
+  })
+}
+const drawTeam = () => {
   const teams = shared(), used = key => agents.filter(b => (b.root ?? b.path) === key).map(b => b.spent ?? { turns: 0, tokens: 0 })
   $('header h1').textContent = 'Team'; $('header p').textContent = 'How everyone’s agents are working together'
   if (editing && document.activeElement?.matches('#board input')) return
-  once('board', [editing, teams.map(a => [a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, a.memory, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path)])], () => {
+  once('board', ['team', editing, teams.map(a => [a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path)])], () => {
     const board = $('#board'), held = document.activeElement?.closest('#board')?.contains(document.activeElement) && document.activeElement.dataset.key, order = ['people', 'clash', 'waiting', 'agreed', 'clear']
     board.replaceChildren(...teams.flatMap(a => {
       const spent = used(a.root ?? a.path), turns = spent.reduce((n, s) => n + s.turns, 0), tokens = spent.reduce((n, s) => n + s.tokens, 0)
       const { links, link, key } = team(a)
-      return [el('h2', { className: 'name', textContent: a.project }), ...(a.memory?.some(m => m.state === 'yours') ? [drawMemory(a)] : []), a.people.length ? drawMap(a) : null, drawHow(a),
+      return [el('h2', { className: 'name', textContent: a.project }), a.people.length ? drawMap(a) : null, drawHow(a),
         el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'You' }), el('br'), el('span', { className: 'small', textContent: `as ${a.me}` })), mine(a), touch(a.touching ?? []), ''),
         ...[...a.people].sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state)).map(p => {
           const own = links.find(l => l.between.includes(a.device) && l.between.includes(p.device))
@@ -521,7 +582,6 @@ const drawBoard = () => {
           return row
         }),
         a.people.length ? null : el('p', { className: 'small', textContent: 'Nobody else has joined this project yet.' }),
-        a.memory?.some(m => m.state === 'yours') ? null : drawMemory(a),
         el('p', { className: 'small spent', textContent: turns ? `Doominator started ${turns} turn${turns > 1 ? 's' : ''} here to settle things, using ${tokens.toLocaleString()} tokens.` : 'Doominator has used no tokens here.' })].filter(Boolean)
     }))
     board.querySelectorAll('.map').forEach(placeTies)
@@ -532,7 +592,7 @@ const drawBoard = () => {
 const drawAgent = a => {
   $('header h1').textContent = a.project
   $('header p').textContent = [a.branch, a.path.replace(/^\/(Users|home)\/[^/]+/, '~')].filter(Boolean).join(', ')
-  $('#stop').hidden = a.status !== 'busy'
+  $('#stop').hidden = a.status !== 'busy'; $('#close').hidden = !a.started || a.status === 'busy'
   $('#mist').className = a.status === 'busy' && !a.ask ? 'on' : ''
   const waiting = sending.get(a.id)?.filter(t => !a.items.some(i => i.role === 'you' && i.text.includes(t))) ?? []
   sending.set(a.id, waiting)
@@ -580,45 +640,48 @@ const drawAgent = a => {
 }
 
 const draw = () => {
+  app.hidden = false; $('#empty').hidden = true
+  const born = expected && agents.find(a => a.id.startsWith(expected))
+  if (born) { expected = null; drawn.board = null; choose(born.id, false); if (view === 'new') view = '' }
   if (!agents.some(a => a.id === chosen)) choose((agents.find(a => kind(a) === 'ask') ?? agents[0])?.id ?? null, false)
-  app.hidden = !agents.length; $('#empty').hidden = !!agents.length
-  if (!agents.length) { once('empty', start, () => $('#empty').replaceChildren(el('div', {}, el('h1', { className: 'name', textContent: 'No agents are running' }),
-    el('p', { textContent: 'Run this in any project. The agent shows up here within a few seconds.' }), el('pre', { textContent: start })), dither('globe', 5, '#ededf0'))); return paintAll() }
-  drawn.empty = null; if (!shared().length) isBoard = false
-  app.classList.toggle('board', isBoard); drawList(); isBoard ? drawBoard() : drawAgent(agents.find(a => a.id === chosen)); paintAll()
+  if ((view === 'team' && !shared().length) || (!view && !agents.length)) view = agents.length ? '' : 'new'
+  app.classList.toggle('board', !!view); if (view) { $('#stop').hidden = $('#close').hidden = true; $('#mist').className = '' } drawList()
+  view ? { team: drawTeam, memory: drawMemory, new: drawNew }[view]() : drawAgent(agents.find(a => a.id === chosen)); paintAll()
 }
 const fit = () => { $('#send').disabled = !box.value.trim() }
 const choose = (id, isRead) => {
-  if (isRead) isBoard = false
+  if (isRead) view = ''
   if (chosen) drafts.set(chosen, box.value)
   if (id !== chosen) { chosen = id; box.value = drafts.get(id) ?? ''; $('#oops').hidden = true; fit() }
   if (isRead) { app.classList.add('reading'); draw(); if (matchMedia('(min-width: 721px)').matches) box.focus() }
 }
-const act = async what => { $('#oops').hidden = true; try { await what() } catch (e) { $('#oops').textContent = `Not done: ${e.message}`; $('#oops').hidden = false; return false } return true }
+let fading
+const act = async what => { $('#oops').hidden = true; clearTimeout(fading); try { await what() } catch (e) { $('#oops').textContent = `Not done: ${e.message}`; $('#oops').hidden = false; fading = setTimeout(() => { $('#oops').hidden = true }, 9000); return false } return true }
 const send = async text => {
   const id = chosen
   if (await act(() => call('/api/send', { id, text }))) { sending.set(id, [...(sending.get(id) ?? []), text]); draw(); $('#log').scrollTop = 1e9; return true }
 }
 
-$('form').onsubmit = async e => { e.preventDefault(); const text = box.value.trim(); if (!text) return; box.value = ''; fit(); if (!await send(text)) { box.value = text; fit() } }
+box.form.onsubmit = async e => { e.preventDefault(); const text = box.value.trim(); if (!text) return; box.value = ''; fit(); if (!await send(text)) { box.value = text; fit() } }
 box.oninput = fit
-box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit() } if (e.key === 'Escape') box.blur() }
+box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); box.form.requestSubmit() } if (e.key === 'Escape') box.blur() }
 $('#stop').onclick = () => act(() => call('/api/stop', { id: chosen }))
+$('#close').onclick = () => act(() => call('/api/close', { id: chosen }))
 $('#back').onclick = () => app.classList.remove('reading')
 // Outside the message box: arrows move between agents, / starts writing.
 addEventListener('keydown', e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.target === box || e.target.matches('input') || app.hidden) return
-  if (e.key === '/') { e.preventDefault(); if (isBoard) { isBoard = false; draw() } return box.focus() }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target === box || e.target.matches('input, textarea, select') || app.hidden) return
+  if (e.key === '/') { e.preventDefault(); if (view) { view = ''; draw() } return box.focus() }
   const by = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key]; if (!by) return
   const order = [...document.querySelectorAll('.agent')].map(b => b.dataset.id)
-  e.preventDefault(); isBoard = false; choose(order[(order.indexOf(chosen) + by + order.length) % order.length], false); draw()
+  e.preventDefault(); view = ''; choose(order[(order.indexOf(chosen) + by + order.length) % order.length], false); draw()
   $(`nav [data-id="${CSS.escape(chosen)}"]`)?.focus()
 })
 
 const closed = (title, text) => { agents = []; chosen = null; drawn = {}; app.hidden = true; $('#empty').hidden = false; $('#empty').replaceChildren(el('div', {}, el('h1', { className: 'name', textContent: title }), el('p', { textContent: text }), el('pre', { textContent: 'doom ui' })), dither('gone', 5, '#ededf0')); paintAll() }
 ;(async () => {
   for (let version = 0; ;) {
-    try { ({ version, agents, start } = await call('/api/state?since=' + version)); draw() }
+    try { ({ version, agents, own, start } = await call('/api/state?since=' + version)); draw() }
     catch (e) {
       if (e.code === 403) return closed('This address has expired', 'Open the page again from your terminal.')
       closed('doom ui has stopped', 'Your agents are still running. Start the page again from your terminal.'); version = 0

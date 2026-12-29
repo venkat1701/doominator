@@ -3,10 +3,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 
-import type { Spent, Team } from '../types'
+import type { Memo, Spent, Team } from '../types'
 
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
-  shape: 'team-3',
+  shape: 'team-4',
+})
+
+const own = atom({ plugin: 'doom', key: 'own' } as const, [] as Memo[], {
+  shape: 'own-1',
 })
 
 const spent = atom(
@@ -61,6 +65,25 @@ export const learn = (path: unknown) => {
 }
 export const forget = () => {
   known = []
+}
+
+// Private notes, and what the team decided for every project.
+let hasOwn = false
+export async function refreshOwn($: EngineInterface, isLocal: boolean) {
+  const ran = await $.process.run(
+    [`${$.plugin.root}/bin/doom`, 'memory', '--json', ...(isLocal ? ['--local'] : [])],
+    { timeoutMs: 40_000 },
+  )
+  const { memory } = JSON.parse(ran.stdout) as { memory: Memo[] }
+  hasOwn = true
+  await update($, own, () => memory)
+}
+
+export async function allMemory($: EngineInterface) {
+  if (!hasOwn) {
+    await refreshOwn($, true).catch(() => undefined)
+  }
+  return [...((await read($, team))?.memory ?? []), ...(await read($, own))]
 }
 
 export async function syncTeam($: EngineInterface, isLocal: boolean) {
@@ -218,6 +241,9 @@ async function follow($: EngineInterface, order: any) {
     // Goes out now: hiding something should not wait for the next round.
     await syncTeam($, false)
     await tellPage($)
+  }
+  if (order.kind === 'refresh') {
+    await refreshOwn($, true)
   }
   if (order.kind === 'memory') {
     const ran = await $.process.run([

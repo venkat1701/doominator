@@ -32,6 +32,14 @@ fn ui() -> Ui {
     let mut run = Command::new(env!("CARGO_BIN_EXE_doom"))
         .args(["ui", "--no-open"])
         .env("HOME", home.path())
+        .env(
+            "PATH",
+            format!(
+                "{}/bin:{}",
+                home.path().display(),
+                std::env::var("PATH").unwrap()
+            ),
+        )
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -179,4 +187,86 @@ fn only_the_person_can_reach_it() {
     assert_eq!(mode(ui.socket()), 0o600);
     assert_eq!(mode(ui.home.path().join(".doominator")), 0o700);
     assert_eq!(mode(ui.home.path().join(".doominator/ui.url")), 0o600);
+}
+
+#[test]
+fn an_agent_starts_from_the_page_only_in_a_trusted_folder() {
+    let ui = ui();
+    let at = |name: &str| ui.home.path().join(name);
+    let (trusted, other) = (at("shop"), at("other"));
+    for dir in [&trusted, &other, &at("bin")] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    // Stands in for Claude Code: notes what it was asked, and where.
+    let fake = "#!/bin/sh\nprintf '%s|' \"$PWD\" \"$@\" >> \"$HOME/asked\"\necho 'backgrounded · 5eb7ccb1'\n";
+    std::fs::write(at("bin/claude"), fake).unwrap();
+    std::fs::set_permissions(at("bin/claude"), PermissionsExt::from_mode(0o700)).unwrap();
+    let known = json!({ "projects": {
+        trusted.to_str().unwrap(): { "hasTrustDialogAccepted": true },
+        other.to_str().unwrap(): { "hasTrustDialogAccepted": false },
+    } });
+    std::fs::write(at(".claude.json"), known.to_string()).unwrap();
+    let (_, listed) = ui.page("POST", "/api/projects", &json!({}));
+    assert!(
+        listed.to_string().contains("shop") && !listed.to_string().contains("other"),
+        "{listed}"
+    );
+
+    let start = |path: &std::path::Path, task: &str| {
+        ui.page("POST", "/api/start", &json!({ "path": path, "task": task }))
+    };
+    assert_eq!(start(&other, "add a test").0, 400);
+    assert_eq!(start(&trusted, "  ").0, 400);
+    assert!(!at("asked").exists());
+    let (code, said) = start(&trusted, "--model x; add a test");
+    assert_eq!(
+        (code, said.to_string().contains("5eb7ccb1")),
+        (200, true),
+        "{said}"
+    );
+    let asked = std::fs::read_to_string(at("asked")).unwrap();
+    assert!(
+        asked.ends_with("shop|--bg|--|--model x; add a test|"),
+        "{asked}"
+    );
+
+    // Only what was started here can be ended here.
+    for id in ["5eb7ccb1-a15b", "a"] {
+        ui.session("/report", &json!({ "id": id, "status": "idle" }));
+    }
+    assert_eq!(ui.page("POST", "/api/close", &json!({ "id": "a" })).0, 400);
+    assert_eq!(
+        ui.page("POST", "/api/close", &json!({ "id": "5eb7ccb1-a15b" }))
+            .0,
+        200
+    );
+    assert_eq!(ui.agents().as_array().unwrap().len(), 1);
+    assert!(
+        std::fs::read_to_string(at("asked"))
+            .unwrap()
+            .ends_with("stop|5eb7ccb1|")
+    );
+}
+
+#[test]
+fn private_notes_are_kept_from_the_page() {
+    let ui = ui();
+    ui.session("/report", &json!({ "id": "a", "status": "idle" }));
+    let own =
+        |act: &str, what: &str| ui.page("POST", "/api/own", &json!({ "act": act, "what": what }));
+    assert_eq!(own("note", "Explain things simply").0, 200);
+    let (_, state) = ui.page("GET", "/api/state?since=0", &json!({}));
+    assert!(
+        state.to_string().contains("Explain things simply"),
+        "{state}"
+    );
+    // Open sessions are told to look again.
+    let got = ui.session("/orders", &json!({ "id": "a" }));
+    assert_eq!(got["orders"][0]["kind"], "refresh");
+    let (code, said) = own("remember", "Dates are in UTC");
+    assert_eq!(
+        (code, said.to_string().contains("connect first")),
+        (400, true),
+        "{said}"
+    );
 }

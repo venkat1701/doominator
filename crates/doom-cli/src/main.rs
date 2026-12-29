@@ -5,6 +5,8 @@ mod cache;
 mod compare;
 mod doing;
 mod git;
+mod launch;
+mod own;
 mod recall;
 mod team;
 mod ui;
@@ -65,9 +67,34 @@ enum Task {
         /// Ask only this person. Repeat it for more. Everyone active if left out.
         #[arg(long)]
         with: Vec<String>,
+        /// Make it count in every project, for everyone who is connected.
+        #[arg(long)]
+        everywhere: bool,
     },
-    /// List what the team decided, and what is waiting for a yes.
-    Memory,
+    /// Keep something for yourself. Only your own Claude gets it, in every
+    /// project, and it never leaves this computer except as part of your chats.
+    Note { text: String },
+    /// Keep decisions for every project in a Git repository your team can reach.
+    ///
+    /// Use a private one made for this. Your name and the decisions become
+    /// visible to anyone who can read it. No code is put there.
+    Connect {
+        address: String,
+        /// The name teammates see. Your Git name if left out.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Stop using decisions for every project.
+    Disconnect,
+    /// List your notes, what the team decided, and what is waiting for a yes.
+    Memory {
+        /// Print what is not about one project, for programs.
+        #[arg(long)]
+        json: bool,
+        /// Use what was last fetched, without the network.
+        #[arg(long, requires = "json")]
+        local: bool,
+    },
     /// Agree to a proposed decision.
     Agree { id: String },
     /// Say no to a proposed decision.
@@ -167,11 +194,19 @@ fn run(task: Task) -> Result<ExitCode, Error> {
         }
         Task::Branches => done(branches::check()?),
         Task::Recall => done(recall::recall(std::io::stdin().lock())?),
-        Task::Remember { text, with } => done(team::remember(&text, &with)?),
-        Task::Memory => done(team::memory()?),
-        Task::Agree { id } => done(team::decide(&id, true)?),
-        Task::Decline { id } => done(team::decide(&id, false)?),
-        Task::Forget { id } => done(team::forget(&id)?),
+        Task::Remember {
+            text,
+            with,
+            everywhere,
+        } => done(own::remember(&text, &with, everywhere)?),
+        Task::Note { text } => done(own::note(&text)?),
+        Task::Connect { address, name } => done(own::connect(&address, name)?),
+        Task::Disconnect => done(own::disconnect()?),
+        Task::Memory { json: true, local } => done(own::list(local)?),
+        Task::Memory { .. } => done(own::show()?),
+        Task::Agree { id } => done(own::decide(&id, true)?),
+        Task::Decline { id } => done(own::decide(&id, false)?),
+        Task::Forget { id } => done(own::forget(&id)?),
         Task::Join { name } => done(team::join(name)?),
         Task::Doing {
             text,
@@ -179,7 +214,7 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             show,
             typed,
         } => done(team::doing(text.as_deref(), hide, show, typed)?),
-        Task::Leave => done(team::leave()?),
+        Task::Leave => done(team::leave(&team::Space::here()?)?),
         Task::Sync {
             local,
             json,

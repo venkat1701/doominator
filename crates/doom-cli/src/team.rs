@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SPACE_CONTEXT: &str = "doominator 2026-12 space id v1";
 const RECENT_SECONDS: i64 = 14 * 86_400;
@@ -118,15 +118,17 @@ struct Said {
 
 /// Something the team decided, or has been asked to.
 #[derive(Clone, Serialize)]
-struct Memo {
-    id: String,
-    text: String,
-    who: String,
+pub struct Memo {
+    pub id: String,
+    /// `project`, `everywhere` or `me`.
+    pub scope: &'static str,
+    pub text: String,
+    pub who: String,
     /// `agreed`, `yours` when this person has to say, or `waiting` for others.
-    state: &'static str,
-    waiting: Vec<String>,
+    pub state: &'static str,
+    pub waiting: Vec<String>,
     /// It would take `text` out of memory.
-    forget: bool,
+    pub forget: bool,
 }
 
 /// A file someone is changing, and the named pieces in it.
@@ -155,7 +157,7 @@ struct Todo {
     text: String,
 }
 
-struct Space {
+pub struct Space {
     repo: Repo,
     cache: Cache,
     dir: PathBuf,
@@ -197,41 +199,15 @@ struct Known {
 
 pub fn join(name: Option<String>) -> Result<String, Error> {
     let repo = Repo::open()?;
-    let dir = repo.private_dir();
-    if dir.join("key").exists() {
+    if repo.private_dir().join("key").exists() {
         return Ok("Already connected.\n".into());
     }
-    let who = plain(&name.unwrap_or_else(|| repo.user_name()), 40);
-    if who.is_empty() {
-        return Err(Error::Refused(
-            "say who you are: doom join --name Maya".into(),
-        ));
-    }
-    repo.first_commits()?;
-    // Fails here, with nothing saved, when the remote cannot be reached.
-    repo.fetch_team()?;
-    let mut secret = [0; 32];
-    getrandom::fill(&mut secret).map_err(|e| Error::Refused(e.to_string()))?;
-    std::fs::create_dir_all(&dir)?;
-    save(&dir.join("key"), &secret)?;
-    let shared = Space::open(repo).and_then(|mut space| {
-        space.load(&[])?;
-        space.record(Payload::Hello { who: who.clone() })?;
-        space.share()?;
-        let refs = space.refs()?;
-        space.load(&refs)?;
-        Ok(space.view(&refs)?.peers.len())
-    });
-    match shared {
-        Ok(others) => Ok(format!(
-            "Connected as {who}. {others} teammate{} here.\nYour changed source files and the first line of each task you give Claude are now visible to anyone who can read this remote.\nTo change or hide the task: doom doing. To stop: doom leave\n",
-            if others == 1 { " is" } else { "s are" }
-        )),
-        Err(error) => {
-            std::fs::remove_dir_all(&dir)?;
-            Err(error)
-        }
-    }
+    let (space, who) = Space::join(repo, name, None)?;
+    let others = space.view(&space.refs()?)?.peers.len();
+    Ok(format!(
+        "Connected as {who}. {others} teammate{} here.\nYour changed source files and the first line of each task you give Claude are now visible to anyone who can read this remote.\nTo change or hide the task: doom doing. To stop: doom leave\n",
+        if others == 1 { " is" } else { "s are" }
+    ))
 }
 
 /// Show, change or hide what teammates see this person working on.
@@ -273,13 +249,22 @@ pub fn doing(text: Option<&str>, hide: bool, show: bool, typed: bool) -> Result<
 
 /// Propose something for the team to remember. It counts once one of
 /// those asked agrees: the people named in `with`, or all who are active.
-pub fn remember(text: &str, with: &[String]) -> Result<String, Error> {
-    let mut space = Space::open(Repo::open()?)?;
+pub fn remember(mut space: Space, text: &str, with: &[String]) -> Result<String, Error> {
     let refs = space.refs()?;
     space.load(&refs)?;
+    let text = memo_text(text)?;
+    if space.memory().iter().any(|m| m.text == text && !m.forget) {
+        return Err(Error::Refused("the team already has that".into()));
+    }
+    let needs = space.asked(&refs, with)?;
+    space.propose(BTreeSet::new(), needs, text)
+}
+
+/// One short line, with nothing in it that looks like a secret.
+pub fn memo_text(text: &str) -> Result<String, Error> {
     if looks_secret(text) {
         return Err(Error::Refused(
-            "that looks like it holds a password or key, so it was not shared".into(),
+            "that looks like it holds a password or key, so it was not saved".into(),
         ));
     }
     if text.chars().count() > MAX_MEMO {
@@ -291,16 +276,11 @@ pub fn remember(text: &str, with: &[String]) -> Result<String, Error> {
     if text.is_empty() {
         return Err(Error::Refused("say what to remember".into()));
     }
-    if space.memory().iter().any(|m| m.text == text && !m.forget) {
-        return Err(Error::Refused("the team already has that".into()));
-    }
-    let needs = space.asked(&refs, with)?;
-    space.propose(BTreeSet::new(), needs, text)
+    Ok(text)
 }
 
 /// Propose to take a decision out of memory. Those who agreed to it are asked.
-pub fn forget(id: &str) -> Result<String, Error> {
-    let mut space = Space::open(Repo::open()?)?;
+pub fn forget(mut space: Space, id: &str) -> Result<String, Error> {
     let refs = space.refs()?;
     space.load(&refs)?;
     let facts = Facts::of(&space.log);
@@ -311,8 +291,7 @@ pub fn forget(id: &str) -> Result<String, Error> {
     space.propose(BTreeSet::from([version]), needs, String::new())
 }
 
-pub fn decide(id: &str, agree: bool) -> Result<String, Error> {
-    let mut space = Space::open(Repo::open()?)?;
+pub fn decide(mut space: Space, id: &str, agree: bool) -> Result<String, Error> {
     space.load(&space.refs()?)?;
     let facts = Facts::of(&space.log);
     let all: BTreeMap<_, _> = facts.proposals.iter().chain(&facts.memory).collect();
@@ -337,28 +316,7 @@ pub fn decide(id: &str, agree: bool) -> Result<String, Error> {
     .into())
 }
 
-pub fn memory() -> Result<String, Error> {
-    let mut space = Space::open(Repo::open()?)?;
-    space.load(&space.refs()?)?;
-    let mut out = String::new();
-    for m in space.memory() {
-        let what = if m.forget { "Forget: " } else { "" };
-        let state = match m.state {
-            "agreed" => String::new(),
-            "yours" => format!("  ({} asks you: doom agree {})", m.who, m.id),
-            _ => format!("  (waiting for {})", m.waiting.join(" or ")),
-        };
-        let _ = writeln!(out, "{}  {what}{}{state}", m.id, m.text);
-    }
-    Ok(if out.is_empty() {
-        "Nothing decided yet. To add something: doom remember \"...\"\n".into()
-    } else {
-        out
-    })
-}
-
-pub fn leave() -> Result<String, Error> {
-    let space = Space::open(Repo::open()?)?;
+pub fn leave(space: &Space) -> Result<String, Error> {
     let me = hex(&space.me().0);
     space
         .repo
@@ -524,7 +482,77 @@ pub fn attempt(with: &str, command: &[String]) -> Result<ExitCode, Error> {
 }
 
 impl Space {
-    fn open(repo: Repo) -> Result<Self, Error> {
+    /// The project this runs in.
+    pub fn here() -> Result<Self, Error> {
+        Self::open(Repo::open()?)
+    }
+
+    /// Make a key for this repository and tell everyone else who it is.
+    /// `space` is worked out from the project's first commits when left out.
+    pub fn join(
+        repo: Repo,
+        name: Option<String>,
+        space: Option<[u8; 32]>,
+    ) -> Result<(Self, String), Error> {
+        let dir = repo.private_dir();
+        let who = plain(&name.unwrap_or_else(|| repo.user_name()), 40);
+        if who.is_empty() {
+            return Err(Error::Refused(
+                "say who you are, by adding: --name Maya".into(),
+            ));
+        }
+        if space.is_none() {
+            repo.first_commits()?;
+        }
+        // Fails here, with nothing saved, when the remote cannot be reached.
+        repo.fetch_team()?;
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret).map_err(|e| Error::Refused(e.to_string()))?;
+        std::fs::create_dir_all(&dir)?;
+        save(&dir.join("key"), &secret)?;
+        if let Some(space) = space {
+            save(&dir.join("space"), hex(&space).as_bytes())?;
+        }
+        let shared = Self::open(repo).and_then(|mut space| {
+            space.load(&[])?;
+            space.record(Payload::Hello { who: who.clone() })?;
+            space.share()?;
+            let refs = space.refs()?;
+            space.load(&refs)?;
+            Ok(space)
+        });
+        match shared {
+            Ok(space) => Ok((space, who)),
+            Err(error) => {
+                std::fs::remove_dir_all(&dir)?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Send what is new here and get what is new elsewhere.
+    pub fn exchange(&self) -> Result<(), Error> {
+        self.share()?;
+        self.repo.fetch_team()
+    }
+
+    /// The team's decisions as last fetched.
+    pub fn decisions(mut self) -> Result<Vec<Memo>, Error> {
+        let refs = self.refs()?;
+        self.load(&refs)?;
+        Ok(self.memory())
+    }
+
+    /// When this last looked at the remote, for work that need not be often.
+    pub fn is_due(&self, every: Duration) -> bool {
+        let path = self.dir.join("looked");
+        let last = path.metadata().and_then(|m| m.modified());
+        let is_due = last.map_or(true, |at| at.elapsed().is_ok_and(|past| past >= every));
+        // Marked first, so several sessions do not all look at once.
+        is_due && std::fs::write(path, "").is_ok()
+    }
+
+    pub fn open(repo: Repo) -> Result<Self, Error> {
         let dir = repo.private_dir();
         let secret = std::fs::read(dir.join("key")).map_err(|_| Error::NotJoined)?;
         let secret = secret.try_into().map_err(|_| {
@@ -751,7 +779,13 @@ impl Space {
             None => self.tree()?.to_owned(),
         };
         let now = [
-            format!("{} {tree} {}", work.head, blake3::hash(note.as_bytes())),
+            // Sent again every week, since silence for two means someone left.
+            format!(
+                "{} {tree} {} {}",
+                work.head,
+                blake3::hash(note.as_bytes()),
+                now() / (7 * 86_400)
+            ),
             blake3::hash(&log).to_string(),
         ];
         let sent = self.dir.join("sent");
@@ -1115,6 +1149,7 @@ impl Space {
                     version.text.clone()
                 };
                 Some(Memo {
+                    scope: "project",
                     id: hex(&id.0)[..8].to_owned(),
                     text: one_line(&text),
                     who: self.called(version.author),

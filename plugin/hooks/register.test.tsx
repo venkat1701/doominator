@@ -7,6 +7,8 @@ const BAND = {
   props: { hasSurvey: false },
 } as const
 const PANEL_OPENS: string[] = []
+// What `doom memory --json` answers.
+const OWN: object[] = []
 const PANEL = {
   plugin: 'doom',
   component: 'Pane',
@@ -56,7 +58,8 @@ const machine = (
     if (e.argv[1] === 'sync')
       return team ? answer(0, JSON.stringify(team.now)) : answer(2, '')
     if (e.argv[1] === 'recall') return answer(0, JSON.stringify(fits))
-    if (['remember', 'agree', 'memory'].includes(e.argv[1])) return answer(0, 'Agreed.\n')
+    if (e.argv.includes('--json') && e.argv[1] === 'memory') return answer(0, JSON.stringify({ memory: OWN, connected: false }))
+    if (['remember', 'note', 'agree', 'memory'].includes(e.argv[1])) return answer(0, 'Agreed.\n')
     if (e.argv[1] === 'say') return answer(0, "Sent to Arjun's agent.\n")
     if (e.argv[1] === 'join') return answer(0, 'Connected as Maya.\n')
     if (e.argv[1] === 'remote') return answer(0, 'origin\n')
@@ -454,7 +457,7 @@ const FITS = {
   notes: ['aa11'],
 }
 const memo = (id: string, state: string, text: string) => ({
-  id, state, text, who: 'Arjun', waiting: [], forget: false,
+  id, state, text, scope: 'project', who: 'Arjun', waiting: [], forget: false,
 })
 const REMEMBERED = {
   now: {
@@ -523,4 +526,20 @@ test('teammates learn which files this conversation holds, until it is shortened
     messages: [{ role: 'user', text: 'so far', toolUses: [] }],
   } as any)
   expect(await told()).not.toContain('--read=/code/shop/pay.ts')
+})
+
+test('a private note reaches Claude without a team, marked as private', async ($, on) => {
+  OWN.push({ ...memo('me-1', 'agreed', 'Explain refunds simply'), scope: 'me' })
+  try {
+    const ran = machine(on, [], [], [], undefined, { skills: [], notes: ['me-1'] })
+    await doom($, 'note Explain refunds simply')
+    expect(ran.some(argv => argv.slice(1).join(' ') === 'note -- Explain refunds simply')).toBe(true)
+    const sent: any = await $.prompt.submit({ text: 'explain the refund' } as any)
+    const said = sent.context.join('\n')
+    expect(said).toContain('- Explain refunds simply')
+    expect(said).toContain("Don't pass them on to teammates")
+    expect(said).not.toContain('team agreed')
+  } finally {
+    OWN.length = 0
+  }
 })
