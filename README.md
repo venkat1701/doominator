@@ -217,3 +217,7 @@ cargo run --release -p doom-sim -- 10000
 
 The last command simulates teams whose computers crash and whose messages get
 lost or reordered.
+
+## License
+
+[MIT](LICENSE)
