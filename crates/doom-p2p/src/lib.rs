@@ -7,7 +7,7 @@ mod node;
 mod seal;
 mod wire;
 
-pub use background::{pipe, serve};
+pub use background::{erase, pipe, serve};
 pub use folder::{Asking, Folder};
 pub use invite::Invite;
 pub use node::{Contact, Join, Status, run};

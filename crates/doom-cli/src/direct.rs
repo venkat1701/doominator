@@ -105,7 +105,7 @@ pub fn invite(name: Option<String>, relay: Option<&str>) -> Result<String, Error
     };
     if let Some(relay) = relay {
         if !relay.starts_with("https://") && !relay.starts_with("http://") {
-            std::fs::remove_dir_all(folder.path())?;
+            doom_p2p::erase(folder.path())?;
             return Err(refused("a relay's address starts with https://"));
         }
         folder.set_relay(relay)?;
@@ -166,7 +166,7 @@ pub fn join(link: &str, name: Option<String>) -> Result<String, Error> {
             ));
         }
     };
-    std::fs::remove_dir_all(folder.path())?;
+    doom_p2p::erase(folder.path())?;
     Err(refused(no))
 }
 

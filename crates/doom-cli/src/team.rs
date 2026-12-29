@@ -339,7 +339,7 @@ pub fn leave(space: &Space) -> Result<String, Error> {
     if let Some(folder) = &direct {
         direct::say_goodbye(folder);
     }
-    std::fs::remove_dir_all(&space.dir)?;
+    doom_p2p::erase(&space.dir)?;
     if direct.is_some() {
         return Ok("Disconnected. Teammates who are here now no longer have your work; anyone who is away keeps what they last got. Messages already sent stay.\n".into());
     }
@@ -553,7 +553,7 @@ impl Space {
         match shared {
             Ok(space) => Ok((space, who)),
             Err(error) => {
-                std::fs::remove_dir_all(&dir)?;
+                doom_p2p::erase(&dir)?;
                 Err(error)
             }
         }

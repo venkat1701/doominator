@@ -7,10 +7,13 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::Path;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Every check from an open Claude session puts this off.
 const IDLE: Duration = Duration::from_secs(600);
+
+/// More than a link needs to end. Windows deletes nothing it still has open.
+const GOODBYE: Duration = Duration::from_secs(10);
 
 impl Folder {
     fn lock(&self) -> Res<File> {
@@ -107,6 +110,22 @@ pub fn serve(dir: &Path) -> Res<()> {
     ended
 }
 
+/// Delete a project's folder, though its link may still be writing there.
+pub fn erase(dir: &Path) -> std::io::Result<()> {
+    // Without its key the link ends by itself.
+    let _ = std::fs::remove_file(dir.join("key"));
+    let started = Instant::now();
+    loop {
+        match std::fs::remove_dir_all(dir) {
+            Err(_) if !dir.exists() => return Ok(()),
+            Err(_) if started.elapsed() < GOODBYE => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            ended => return ended,
+        }
+    }
+}
+
 /// Join git's input and output to the link that started it.
 pub fn pipe() -> Res<()> {
     let to = std::env::var("DOOM_PIPE")?;
@@ -132,5 +151,34 @@ fn pass(from: &mut impl Read, to: &mut impl Write) -> Res<()> {
         }
         to.write_all(&part[..size])?;
         to.flush()?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_goes_even_while_its_link_still_writes() {
+        for _ in 0..20 {
+            let place = tempfile::tempdir().unwrap();
+            let dir = place.path().join("doom");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("key"), "k").unwrap();
+            let at = dir.clone();
+            // Like the link: it stops a moment after its key is gone.
+            let link = std::thread::spawn(move || {
+                let mut left = 300;
+                while left > 0 {
+                    let _ = std::fs::write(at.join(format!("part{left}")), "x");
+                    left -= i32::from(!at.join("key").exists());
+                }
+            });
+            std::thread::sleep(Duration::from_millis(5));
+            let gone = erase(&dir);
+            link.join().unwrap();
+            gone.unwrap();
+            assert!(!dir.exists());
+        }
     }
 }
