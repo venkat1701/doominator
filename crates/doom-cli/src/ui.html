@@ -46,6 +46,14 @@ svg { display: block; flex: none; fill: currentColor }
 /* Dot grids */
 circle { transform-box: fill-box; transform-origin: center; transition: scale .6s cubic-bezier(.4, 0, .2, 1) }
 .busy .moves { animation: ripple 2.4s ease-in-out infinite }
+/* A page forms out of dots. */
+@property --dot { syntax: '<length>'; inherits: false; initial-value: 6px }
+@keyframes form { from { --dot: 0px; mask-image: radial-gradient(circle, #000 var(--dot), transparent calc(var(--dot) + 1px)) } to { --dot: 6px; mask-image: radial-gradient(circle, #000 var(--dot), transparent calc(var(--dot) + 1px)) } }
+.forms { mask-size: 7px 7px; animation: form .38s ease-out }
+@media (prefers-reduced-motion: reduce) { .forms { animation: none } }
+@keyframes beat { 0%, 100% { scale: .8 } 50% { scale: 1.2 } }
+@keyframes flip { 0% { opacity: var(--was); scale: 1 } 50% { opacity: var(--was); scale: 1 0 } }
+.flip { animation: flip .5s ease-in-out backwards }
 @keyframes ripple { 0%, 100% { scale: .28 } 50% { scale: 1 } }
 @media (prefers-reduced-motion: reduce) { circle { animation: none !important; transition: none } }
 
@@ -181,6 +189,14 @@ button.one:hover { background: var(--lift) }
 .tie[aria-pressed=true] { background: var(--lift); color: var(--ink) }
 .tie.people { background: var(--call); color: #fff } .tie.people b { color: #fff }
 .tie.people[aria-pressed=true] { outline: 2px solid var(--call-soft); outline-offset: 2px }
+/* The project as a map: a block for each folder, a dot for each file. */
+.land { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px }
+.plot { flex: 1 1 auto; max-width: 300px; padding: 11px 14px 13px; border-radius: var(--r); background: #1a1a1e; color: #3d3d45 }
+.plot.here { background: var(--raise) }
+.plot p { max-width: 230px; font-size: 13px; color: var(--soft); margin-bottom: 9px }
+.plot.here p { color: var(--ink) }
+.plot .on { fill: #c9c9cf } .plot .both { fill: #fff; animation: beat 1.8s ease-in-out infinite } .plot .call { fill: #5b68ff; animation: beat 1.8s ease-in-out infinite }
+.plot .who-here { color: var(--soft); margin: 9px 0 0 }
 .how { background: var(--raise); border-radius: var(--R); padding: 20px 22px; margin-bottom: 20px; color: var(--body) }
 .track { display: flex; list-style: none; margin: 16px 0 18px; padding: 0 }
 .track li { flex: 1; position: relative; font-size: 13px; color: var(--soft); padding-top: 20px }
@@ -203,6 +219,21 @@ button.one { width: 100% }
 #oops[hidden] { display: none }
 
 /* A new agent */
+.sum { display: flex; flex-wrap: wrap; gap: 22px 56px; margin: 8px 0 26px }
+.sum > * { display: grid; gap: 14px; justify-items: start; color: var(--soft) }
+.sum svg { color: var(--ink) }
+.sum .world { width: 176px; height: 176px; margin: -8px 20px -40px auto; pointer-events: auto; cursor: pointer }
+.sum .call { color: var(--call-soft) } .sum .call svg { color: #5b68ff }
+button.sum-one:hover span { text-decoration: underline; text-underline-offset: 4px }
+.day { width: 100%; height: 132px; pointer-events: auto; touch-action: pan-y }
+.hours { display: flex; justify-content: space-between; margin-top: 8px }
+.at { margin-bottom: 12px; min-height: 1.6em }
+.lanes { margin: 22px -14px 0 }
+.lane { width: 100%; display: grid; grid-template-columns: 32px minmax(120px, 1fr) minmax(0, 1.7fr) 52px; gap: 16px; align-items: center; padding: 13px 14px; border-radius: var(--r); color: var(--soft) }
+.lane:hover { background: var(--raise) }
+.lane.busy svg { color: var(--ink) } .lane.ask svg { color: var(--call-soft) }
+.lane canvas { width: 100%; height: 14px } .lane time { text-align: end; font-size: 13px }
+.lanes canvas, .day { display: block }
 .new { display: flex; flex-direction: column; margin: -6px -28px -40px; height: calc(100% + 46px) }
 .new > div { flex: 1 0 auto; display: grid; align-content: center; justify-self: center; width: 100%; max-width: 736px; margin: auto; padding: 24px 28px }
 .new > canvas { flex: 0 1 auto; width: 100%; height: clamp(110px, 36vh, 420px); min-height: 70px }
@@ -249,6 +280,7 @@ aside > h2 { padding: 0 14px 12px }
 @media (max-width: 1080px) { #app, #app.team { grid-template-columns: 270px minmax(0, 1fr) } aside { display: none } }
 @media (max-width: 720px) {
   #app, #app.team { grid-template-columns: minmax(0, 1fr); padding: 0 } #back { display: flex } main { border-radius: 0 } nav { padding: 18px 10px }
+  .sum { gap: 20px 34px } .day { height: 76px } .sum .world { display: none } .lane { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px 14px } .lane canvas { grid-column: 1 / -1; grid-row: 2 }
   .new { margin-inline: -16px } .new > div { padding-inline: 16px } .new label { font-size: 27px } .new > canvas { height: 24vh }
   #app:not(.reading) main { display: none } #app.reading nav { display: none }
   header, footer, #log, #board { padding-inline: 16px } #app.board { grid-template-columns: minmax(0, 1fr) }
@@ -283,6 +315,7 @@ const el = (tag, props, ...kids) => { const n = Object.assign(document.createEle
 // Every picture is a grid of round dots, written below as rows of text:
 // o is a full dot, + a middling one, . a small one, and a space none.
 const DOTS = {
+  day: '       |     o |     o |  o  o |  o oo |o ooo o|ooooooo',
   ask: '........|..+oo+..|..+oo+..|..+oo+..|...++...|...++...|..+oo+..|........', idle: '........|........|...++...|..+oo+..|..+oo+..|...++...|........|........',
   pair: '........|.+o+....|.ooo....|.+o++o+.|...+ooo.|....+o+.|........|........', busy: '........|........|........|........|........|........|........|........', doom: '........|.oooo+..|.oo++o+.|.oo..oo.|.oo..oo.|.oo++o+.|.oooo+..|........',
   run: '       |o      | o     |  o    | o     |o  oooo|       ', read: '       |ooooooo|       |ooooo  |       |ooooooo|       ', team: ' oo    | oo    |    oo |    oo |       |oo   oo|oo   oo', edit: '     o |    ooo|   ooo |  ooo  | ooo   |ooo    |oo     ',
@@ -290,6 +323,22 @@ const DOTS = {
   send: '   o   |  ooo  | o o o |o  o  o|   o   |   o   |   o   ', stop: '+o+|ooo|+o+', back: '   o   |  o    | o     |ooooooo| o     |  o    |   o   ',
   clash: 'o     o| o   o |  o o  |   o   |  o o  | o   o |o     o', clear: '       |      o|     o |o   o  | o o   |  o    |       ', waiting: '  o    | o     |ooooooo|       |ooooooo|     o |    o  ',
   agreed: '       |ooooooo|       |       |       |ooooooo|       ', people: '  ooo  | o   o |     o |    o  |   o   |       |   o   ',
+}
+// Numbers in the same dots, five by seven, with the unlit ones faintly there.
+const FIGURES = [[14, 17, 17, 17, 17, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 6, 8, 16, 31], [14, 17, 1, 6, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2], [31, 16, 30, 1, 1, 17, 14], [6, 8, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 2, 12]]
+const shown = new Map()
+const figure = (n, key, size = 12) => {
+  const svg = (tag, props) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) e.setAttribute(k, props[k]); return e }
+  const text = String(n), wide = text.length * 6 - 1, pic = svg('svg', { viewBox: `0 0 ${wide} 7`, width: wide * size, height: 7 * size, 'aria-hidden': 'true' })
+  // A changed number turns over dot by dot, like a station board.
+  const before = shown.get(key) ?? text; shown.set(key, text)
+  const lit = (d, x, y) => FIGURES[d]?.[y] >> (4 - x) & 1 ? 1 : .09
+  ;[...text].forEach((d, k) => { for (let y = 0; y < 7; y++) for (let x = 0; x < 5; x++) {
+    const dot = svg('circle', { cx: k * 6 + x + .5, cy: y + .5, r: .43, opacity: lit(d, x, y) }), was = lit(before.padStart(text.length)[k], x, y)
+    if (before !== text && was !== lit(d, x, y)) { dot.setAttribute('class', 'flip'); dot.style.setProperty('--was', was); dot.style.animationDelay = `${(x + y) * 35}ms` }
+    pic.append(dot)
+  } })
+  return pic
 }
 const was = new Map()
 const sizes = name => [...DOTS[name].replaceAll('|', '')].map(c => ({ o: 1, '+': .62, '.': .28 })[c] ?? 0)
@@ -335,9 +384,26 @@ const SHADES = {
     const deep = 1 - far, land = drift(u * 1.5 + t * .1, deep * 7, 0)
     return .03 + (Math.exp(-deep * 7) + .1) * (land > .5 ? 1 : .42)
   },
+  // The same ball, small: an even glow keeps its edge readable.
+  world: (x, y, t) => { const u = x * 2 - 1, v = y * 2 - 1, d = u * u + v * v; return d > .98 ? 0 : .13 + d * d * .16 + SHADES.globe(x, y, t) * .8 },
   gone: (x, y, t) => SHADES.globe(x, y, t) * .3,
   mist: (x, y, t) => y * y * (.25 + .75 * drift(x * 5, y * 1.5, t * .8)) * .8,
   call: (x, y, t) => Math.max(0, (x - .5) * 2) ** 1.6 * (.35 + drift(x * 3, y * 1.6, t * .5)),
+}
+// Dots answer to the pointer, and to waves that start where something happened.
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+let hand = null, waves = [], entered = 0, lively = 0
+const wake = (ms = 1200) => { lively = Math.max(lively, performance.now() + ms) }
+const wave = n => { if (still || !n) return; const b = n.getBoundingClientRect(); waves.push({ x: b.left + b.width / 2, y: b.top + b.height / 2, at: performance.now() }); wake(2200) }
+const stir = c => {
+  const now = performance.now(), edge = c.getBoundingClientRect(), near = hand && hand.x > edge.left - 90 && hand.x < edge.right + 90 && hand.y > edge.top - 90 && hand.y < edge.bottom + 90
+  waves = waves.filter(w => now - w.at < 2200)
+  if (still || (!near && !waves.length)) return null
+  return (x, y) => {
+    let sum = near ? Math.exp(-((x + edge.left - hand.x) ** 2 + (y + edge.top - hand.y) ** 2) / 3200) : 0
+    for (const w of waves) { const age = (now - w.at) / 2200, off = Math.hypot(x + edge.left - w.x, y + edge.top - w.y) - age * 1100; sum += Math.exp(-off * off / 1800) * (1 - age) }
+    return Math.min(1, sum)
+  }
 }
 const paint = c => {
   const { shade, cell, ink } = c.dataset, w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2)
@@ -345,15 +411,56 @@ const paint = c => {
   const size = Math.round(cell * sharp) / sharp
   if (!w || !h) return
   if (c.width !== Math.round(w * sharp) || c.height !== Math.round(h * sharp)) { c.width = Math.round(w * sharp); c.height = Math.round(h * sharp) }
-  const g = c.getContext('2d'), t = performance.now() / 1000
+  const g = c.getContext('2d'), t = c.turn ?? performance.now() / 1000, felt = stir(c)
   g.setTransform(sharp, 0, 0, sharp, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = ink; g.beginPath()
   for (let j = 0, y = size / 2; y < h; y += size, j++) for (let i = 0, x = size / 2; x < w; x += size, i++) {
-    if (SHADES[shade](x / w, y / h, t, w / h) > (ORDER[(j % 8) * 8 + i % 8] + .5) / 64) { g.moveTo(x + size * .42, y); g.arc(x, y, size * .42, 0, 7) }
+    const more = felt?.(x, y) ?? 0, dot = size * (.42 + more * .12), light = SHADES[shade](x / w, y / h, t, w / h)
+    if (light + (light > 0 ? more * .3 : 0) > (ORDER[(j % 8) * 8 + i % 8] + .5) / 64) { g.moveTo(x + dot, y); g.arc(x, y, dot, 0, 7) }
   }
   g.fill()
 }
 const dither = (shade, cell, ink, c = el('canvas')) => { Object.assign(c.dataset, { shade, cell, ink }); c.setAttribute('aria-hidden', 'true'); return c }
-const paintAll = () => document.querySelectorAll('canvas').forEach(c => { if (c.ties) paintMap(c); else if (c.id !== 'mist' || c.className) paint(c) })
+// The world on Today: a light for each agent. It turns faster the more of them
+// work, and stops with the light that needs the person in front.
+let turned = 0, turnedAt = 0
+const place = id => { let h = 7; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return [h % 628 / 100, (h >>> 10) % 90 / 100 - .45] }
+const lights = c => c.lights.map(({ id, kind }) => { const [lon, lat] = place(id), a = lon - turned, w = c.clientWidth / 2; return { id, kind, x: w + Math.sin(a) * Math.cos(lat) * w * .97, y: w - Math.sin(lat) * w * .97, front: Math.cos(a) } })
+const paintWorld = c => {
+  const now = performance.now() / 1000, passed = Math.min(.2, now - turnedAt), need = c.lights.find(l => l.kind === 'ask'); turnedAt = now
+  if (need) { const off = place(need.id)[0] + .35 - turned; turned += Math.atan2(Math.sin(off), Math.cos(off)) * (still ? 1 : Math.min(1, passed * 2.5)) }
+  else if (!still) turned += passed * (.05 + .16 * Math.min(4, c.lights.filter(l => l.kind === 'busy').length))
+  c.turn = turned * 1.5 / .35; paint(c)
+  const g = c.getContext('2d')
+  for (const { kind, x, y, front } of lights(c)) {
+    if (front < .05) continue
+    const size = (kind === 'idle' ? 3.5 : 5) * (.5 + front / 2), ink = kind === 'ask' ? '#5b68ff' : '#ffffff', beat = still ? .4 : (now * .7) % 1
+    g.fillStyle = '#151518'; g.beginPath(); g.arc(x, y, size + 5, 0, 7); g.fill()
+    g.fillStyle = kind === 'idle' ? '#a0a0aa' : ink; g.beginPath(); g.arc(x, y, size, 0, 7); g.fill()
+    if (kind !== 'idle') { g.globalAlpha = (1 - beat) * front; g.strokeStyle = ink; g.lineWidth = 2; g.beginPath(); g.arc(x, y, size + beat * 15, 0, 7); g.stroke(); g.globalAlpha = 1 }
+  }
+}
+// The day: a column for every ten minutes, a dot or more for each agent that
+// worked, and blue where one waited for the person.
+const STEPS = 72, stepNow = () => Math.floor(Date.now() / 600000)
+const paintDay = c => {
+  const w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2), t = still ? 0 : performance.now() / 1000
+  if (!w || !h) return
+  if (c.width !== Math.round(w * sharp) || c.height !== Math.round(h * sharp)) { c.width = Math.round(w * sharp); c.height = Math.round(h * sharp) }
+  const g = c.getContext('2d'), size = Math.floor(w * sharp / STEPS) / sharp, wide = w / STEPS, rows = Math.max(1, Math.floor(h / size)), now = stepNow()
+  g.setTransform(sharp, 0, 0, sharp, 0, 0); g.clearRect(0, 0, w, h)
+  const felt = stir(c), age = still ? 9e9 : performance.now() - entered
+  const most = Math.max(1, ...[...c.steps.values()].map(([all]) => all)), each = Math.max(1, Math.min(3, Math.floor(rows / most)))
+  for (let i = 0; i < STEPS; i++) {
+    const at = now - STEPS + 1 + i, [all, asked] = c.steps.get(at) ?? [0, 0], x = Math.round((i + .5) * wide * sharp) / sharp
+    const grown = 1 - (1 - Math.max(0, Math.min(1, (age - i * 9) / 380))) ** 3
+    for (let j = 0; j < rows; j++) {
+      const more = felt?.(x, h - (j + .5) * size) ?? 0, isLit = j < all * each * grown, isCall = isLit && j >= (all - asked) * each, isNow = i === STEPS - 1 && isLit
+      g.fillStyle = isCall ? '#5b68ff' : isLit ? (c.over === i ? '#ffffff' : '#c9c9cf') : c.over === i ? '#5a5a64' : '#33333a'
+      g.beginPath(); g.arc(x, h - (j + .5) * size, size * (isLit ? .42 - (isNow ? .1 + .1 * Math.sin(t * 3 - j * .7) : 0) : .15 + more * .16), 0, 7); g.fill()
+    }
+  }
+}
+const paintAll = () => document.querySelectorAll('canvas').forEach(c => { if (c.lights) paintWorld(c); else if (c.steps) paintDay(c); else if (c.ties) paintMap(c); else if (c.id !== 'mist' || c.className) paint(c) })
 dither('mist', 6, '#2c2c33', $('#mist'))
 // The lines of the map: a row of dots for each pair, with what is being said
 // moving along it, towards whoever has to act.
@@ -365,7 +472,6 @@ const TIES = {
   settled: () => 1.2,
 }
 const INKS = { people: '#c9c9cf', settled: '#4a4a53', agreed: '#ededf0', written: '#ededf0', waiting: '#ededf0', clash: '#c9c9cf' }
-const still = matchMedia('(prefers-reduced-motion: reduce)').matches
 const paintMap = c => {
   const w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2), t = still ? .9 : performance.now() / 1000
   if (!w) return
@@ -390,7 +496,10 @@ const placeTies = map => {
   })
 }
 // Slow drift, and none at all in a hidden tab or for people who prefer less motion.
-if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(() => document.hidden || paintAll(), 90)
+// Smooth while something reacts, and slow otherwise to spare the battery.
+if (!still) (function next() { if (!document.hidden) paintAll(); setTimeout(next, performance.now() < lively ? 33 : 90) })()
+addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { hand = { x: e.clientX, y: e.clientY }; wake(500) } })
+document.documentElement.addEventListener('pointerleave', () => { hand = null })
 addEventListener('resize', () => { document.querySelectorAll('.map').forEach(placeTies); paintAll() })
 
 // The address carries the secret once; after that this tab remembers it.
@@ -402,7 +511,7 @@ const call = async (path, body) => {
   return said
 }
 
-let view = '', own = null, expected = null, projects = null, start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
+let view = 'today', day = {}, own = null, expected = null, projects = null, start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
 const box = $('textarea'), app = $('#app')
 const kind = a => a.ask || a.status === 'waiting' || a.people?.some(p => p.state === 'people') ? 'ask' : a.status === 'busy' ? 'busy' : 'idle'
 const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n')[0]
@@ -483,7 +592,8 @@ const steps = (text, list, key) => {
 }
 
 const unanswered = () => [...(own?.memory ?? []), ...shared().flatMap(a => a.memory ?? [])].filter(m => m.state === 'yours').length
-const show = name => { view = name; app.classList.add('reading'); draw() }
+const forms = q => { entered = performance.now(); wake(1400); const n = $(q); n.classList.remove('forms'); void n.offsetWidth; n.classList.add('forms'); n.onanimationend = e => { if (e.target === n) n.classList.remove('forms') } }
+const show = name => { if (view !== name) forms('#board'); view = name; app.classList.add('reading'); draw() }
 const link = (name, icon, title, more = '', isCall = false) => {
   const b = el('button', { className: 'team-link', onclick: () => show(name) }, dots(icon, 22), el('span', { className: 'name', textContent: title }), more ? el('span', { className: isCall ? 'count need' : 'small', textContent: more }) : null)
   b.setAttribute('aria-current', view === name); return b
@@ -493,11 +603,11 @@ const drawList = () => {
   document.title = need ? `(${need}) doom` : 'doom'
   const groups = [['ask', 'Needs you'], ['busy', 'Working'], ['idle', 'Ready']]
   const twins = a => agents.filter(b => b.project === a.project).length > 1
-  once('list', [chosen, view, open, callers(), own?.memory.length, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
+  once('list', [!agents.length, chosen, view, open, callers(), own?.memory.length, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
     const held = document.activeElement?.dataset?.id
     $('nav').replaceChildren(
       el('div', { className: 'brand name' }, dots('doom', 32), 'doom', el('span', need ? { className: 'count need', textContent: `${need} need${need > 1 ? '' : 's'} you` } : { className: 'count', textContent: agents.some(a => kind(a) === 'busy') ? `${agents.filter(a => kind(a) === 'busy').length} working` : 'All quiet' })),
-      link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', callers() ? `${callers()} to let in` : shared().some(a => a.people.length) ? crowd() : '', callers()) : '',
+      agents.length ? link('today', 'day', 'Today') : '', link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', callers() ? `${callers()} to let in` : shared().some(a => a.people.length) ? crowd() : '', callers()) : '',
       link('memory', 'told', 'Memory', open ? `${open} to answer` : '', open),
       ...groups.flatMap(([k, name]) => {
         const some = agents.filter(a => kind(a) === k)
@@ -546,6 +656,48 @@ const team = a => {
   return { names, links, key, its, link: links.find(l => key(l) === picked.get(a.root)) ?? links[0] }
 }
 const pick = (a, l) => { picked.set(a.root, l.between.join()); draw() }
+// Folders split, largest first, until there are enough to read as a map. They
+// keep their order, so a place stays where people remember it.
+const plots = files => {
+  const split = (dir, list) => { const by = new Map(); for (const f of list) { const cut = f.indexOf('/', dir.length), to = cut < 0 ? dir : f.slice(0, cut + 1); by.set(to, [...(by.get(to) ?? []), f]) } return by }
+  let all = split('', files); const whole = new Set([''])
+  for (;;) {
+    const [dir, list] = [...all].filter(([d, l]) => !whole.has(d) && l.length > 8).sort((x, y) => y[1].length - x[1].length)[0] ?? []
+    if (!dir) break
+    const parts = split(dir, list); whole.add(dir)
+    if (all.size + parts.size - 1 > 16) continue
+    all.delete(dir); all = new Map([...all, ...parts])
+  }
+  return [...all].sort(([x], [y]) => x < y ? -1 : 1)
+}
+const land = new Map()
+const learnLand = async a => {
+  const old = land.get(a.root); if (old && Date.now() - old.at < 60000) return
+  land.set(a.root, { files: old?.files, at: Date.now() })
+  try { const { files } = await call('/api/files', { id: a.id }); if (JSON.stringify(files) !== JSON.stringify(old?.files)) { land.set(a.root, { files, at: Date.now() }); draw() } } catch { /* It asks again in a minute. */ }
+}
+const drawLand = a => {
+  learnLand(a)
+  const known = land.get(a.root)?.files
+  if (!known?.length) return null
+  const { links } = team(a), by = new Map()
+  for (const [who, list] of [['You', a.touching ?? []], ...a.people.map(p => [p.who, p.touching])]) for (const t of list) by.set(t.path, [...(by.get(t.path) ?? []), { who, names: t.names }])
+  const mustDecide = new Set(links.filter(l => l.isYours).flatMap(l => l.about.map(s => s.split('#')[0])))
+  const files = [...new Set([...known, ...by.keys()])].sort(), each = Math.max(1, Math.ceil(files.length / 700))
+  const make = (tag, props, ...kids) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) n.setAttribute(k, props[k]); n.append(...kids); return n }
+  // With dozens of folders, the ones where someone is, then the largest.
+  const all = plots(files), isHere = ([, l]) => l.some(f => by.has(f)), kept = new Set([...all].sort((x, y) => isHere(y) - isHere(x) || y[1].length - x[1].length).slice(0, 24)), some = all.filter(one => kept.has(one)), rest = all.length - some.length
+  return el('div', {}, el('p', { className: 'at small', textContent: `Where everyone is working. ${each > 1 ? `A dot is up to ${each} files` : 'A dot is a file'}, and it lights up while someone changes it.${rest ? ` ${rest} smaller folder${rest > 1 ? 's are' : ' is'} left out.` : ''}` }),
+    el('div', { className: 'land' }, ...some.map(([dir, list]) => {
+      const here = [...new Set(list.flatMap(f => (by.get(f) ?? []).map(t => t.who)))], n = Math.ceil(list.length / each), wide = Math.max(3, Math.ceil(Math.sqrt(n * 2.6))), high = Math.ceil(n / wide)
+      const pic = make('svg', { viewBox: `0 0 ${wide} ${high}`, width: wide * 10, height: high * 10, 'aria-hidden': 'true' })
+      for (let i = 0; i < n; i++) {
+        const some = list.slice(i * each, (i + 1) * each).filter(f => by.has(f)), isBoth = some.some(f => by.get(f).length > 1), isCall = some.some(f => mustDecide.has(f))
+        pic.append(make('circle', { cx: i % wide + .5, cy: Math.floor(i / wide) + .5, r: some.length ? .42 : .3, class: isCall ? 'call' : isBoth ? 'both' : some.length ? 'on' : '' }, make('title', {}, some.length ? some.map(f => `${f}\n${by.get(f).map(t => [t.who, t.names.join(', ')].filter(Boolean).join(': ')).join('\n')}`).join('\n') : list[i * each])))
+      }
+      return el('div', { className: `plot ${here.length ? 'here' : ''}` }, el('p', { className: 'cut', title: dir, textContent: dir.replace(/\/$/, '') || 'Top folder' }), pic, here.length ? el('p', { className: 'who-here cut', textContent: (here.length > 3 ? `${here.slice(0, 2).join(', ')} and ${here.length - 2} more` : here.join(', ').replace(/, ([^,]*)$/, ' and $1')) + (list.some(f => by.get(f)?.length > 1) ? ', same file' : '') }) : null)
+    })))
+}
 const drawMap = a => {
   const { names, links: all, key, link } = team(a), meets = d => all.some(l => l.between.includes(d))
   // Past ten people, or six on a phone, a map is a tangle, so those whose work meets come first. The list below has everyone.
@@ -641,11 +793,41 @@ const drawNew = () => {
     if (matchMedia('(min-width: 721px)').matches) task.focus()
   })
 }
+const clock = step => new Date(step * 600000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const drawToday = () => {
+  const now = stepNow(), busy = agents.filter(a => kind(a) === 'busy').length, need = agents.filter(a => kind(a) === 'ask'), steps = Object.entries(day).map(([at, who]) => [+at, who])
+  $('header h1').textContent = 'Today'; $('header p').textContent = 'What your agents have been doing'
+  once('board', ['today', now, day, crowd(), shared().length, agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
+    const held = document.activeElement?.closest('#board') && document.activeElement.dataset.key
+    const one = (n, text, onclick, isCall) => el(onclick ? 'button' : 'div', { className: `sum-one ${isCall ? 'call' : ''}`, onclick: onclick ?? null }, figure(n, text.split(' ')[0].replace(/s$/, '')), el('span', { ariaLabel: `${n} ${text}`, textContent: text }))
+    const all = el('canvas', { className: 'day', steps: new Map(steps.map(([at, who]) => { const l = Object.values(who); return [at, [l.length, l.filter(x => x > 1).length]] })) })
+    const usual = steps.length ? 'The last 12 hours. A column is ten minutes.' : 'Dots appear here as your agents work.', said = el('p', { className: 'at small', textContent: usual })
+    const name = id => agents.find(a => a.id === id)?.project ?? 'a closed agent'
+    all.onpointermove = e => {
+      const i = Math.max(0, Math.min(STEPS - 1, Math.floor(e.offsetX / all.clientWidth * STEPS))), at = now - STEPS + 1 + i, who = Object.entries(day[at] ?? {}), list = min => [...new Set(who.filter(([, l]) => l === min).map(([id]) => name(id)))].join(', ')
+      all.over = i; paintDay(all)
+      said.textContent = [clock(at), list(1) && `${list(1)} worked`, list(2) && `${list(2)} waited for you`].filter(Boolean).join('   ') + (who.length ? '' : '   quiet')
+    }
+    all.onpointerleave = () => { all.over = null; said.textContent = usual; paintDay(all) }
+    all.setAttribute('role', 'img'); all.setAttribute('aria-label', `Agents at work in the last 12 hours: ${steps.length * 10} minutes with at least one working`)
+    const world = Object.assign(dither('world', 4, '#9c9ca6'), { className: 'world', lights: agents.map(a => ({ id: a.id, kind: kind(a) })), title: 'A light for each agent' })
+    world.onclick = e => { const near = lights(world).filter(l => l.front > .05).map(l => ({ ...l, far: Math.hypot(l.x - e.offsetX, l.y - e.offsetY) })).sort((x, y) => x.far - y.far)[0]; if (near?.far < 34) choose(near.id, true) }
+    $('#board').replaceChildren(
+      el('div', { className: 'sum' }, one(busy, busy === 1 ? 'agent working' : 'agents working'), one(need.length, need.length === 1 ? 'needs you' : 'need you', need.length ? () => choose(need[0].id, true) : null, need.length), one(agents.length - busy - need.length, 'ready for work'), world),
+      said, all, el('div', { className: 'hours small', ariaHidden: 'true' }, ...[71, 54, 36, 18].map(back => el('span', { textContent: clock(now - back) })), el('span', { textContent: 'now' })),
+      el('div', { className: 'lanes' }, ...agents.map(a => {
+        const b = el('button', { className: `lane ${kind(a)}`, onclick: () => choose(a.id, true) }, dots(kind(a), 32), el('div', {}, el('div', { className: 'name cut', textContent: a.project }), el('div', { className: 'small cut', textContent: doing(a) })),
+          el('canvas', { steps: new Map(steps.filter(([, who]) => who[a.id]).map(([at, who]) => [at, [1, who[a.id] > 1 ? 1 : 0]])), ariaHidden: 'true' }), el('time', { textContent: ago(a.at) }))
+        b.dataset.key = a.id; return b
+      })))
+    if (held) $(`#board [data-key="${CSS.escape(held)}"]`)?.focus()
+  })
+}
 const drawTeam = () => {
   const teams = shared(), used = key => agents.filter(b => (b.root ?? b.path) === key).map(b => b.spent ?? { turns: 0, tokens: 0 })
   $('header h1').textContent = 'Team'; $('header p').textContent = 'How everyone’s agents are working together'
   if (editing && document.activeElement?.matches('#board input')) return
-  once('board', ['team', editing, teams.map(a => [a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path), a.direct])], () => {
+  once('board', ['team', editing, teams.map(a => [land.get(a.root)?.files?.length, a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path), a.direct])], () => {
     const board = $('#board'), held = document.activeElement?.closest('#board')?.contains(document.activeElement) && document.activeElement.dataset.key, order = ['people', 'clash', 'waiting', 'agreed', 'clear']
     board.replaceChildren(...teams.flatMap(a => {
       const spent = used(a.root ?? a.path), turns = spent.reduce((n, s) => n + s.turns, 0), tokens = spent.reduce((n, s) => n + s.tokens, 0)
@@ -654,7 +836,7 @@ const drawTeam = () => {
         ...(a.direct?.asking ?? []).map(one => { const say = what => act(() => call('/api/memory', { id: a.id, act: what, what: one.code }))
           return el('div', { className: 'memo yours', style: 'margin-bottom:12px' }, el('p', {}, el('span', { className: 'small', textContent: `Code ${one.code}. Check that it is the one they see.` }), `${one.who} asks to join this project’s team`),
             el('button', { className: 'solid', textContent: 'Let them in', onclick: () => say('approve') }), el('button', { className: 'plain', textContent: 'Decline', onclick: () => say('remove') })) }),
-        a.people.length ? drawMap(a) : null, drawHow(a),
+        a.people.length ? drawMap(a) : null, drawHow(a), drawLand(a),
         el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'You' }), el('br'), el('span', { className: 'small', textContent: `as ${a.me}` })), mine(a), touch(a.touching ?? []), ''),
         ...[...a.people].sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state)).map(p => {
           const own = links.find(l => l.between.includes(a.device) && l.between.includes(p.device))
@@ -727,12 +909,13 @@ const draw = () => {
   const born = expected && agents.find(a => a.id.startsWith(expected))
   if (born) { expected = null; drawn.board = null; choose(born.id, false); if (view === 'new') view = '' }
   if (!agents.some(a => a.id === chosen)) choose((agents.find(a => kind(a) === 'ask') ?? agents[0])?.id ?? null, false)
-  if ((view === 'team' && !shared().length) || (!view && !agents.length)) view = agents.length ? '' : 'new'
+  if ((view === 'team' && !shared().length) || ((!view || view === 'today') && !agents.length)) view = agents.length ? '' : 'new'
   app.classList.toggle('board', !!view); if (view) { $('#stop').hidden = $('#close').hidden = true; $('#mist').className = '' } drawList()
-  view ? { team: drawTeam, memory: drawMemory, new: drawNew }[view]() : drawAgent(agents.find(a => a.id === chosen)); paintAll()
+  view ? { today: drawToday, team: drawTeam, memory: drawMemory, new: drawNew }[view]() : drawAgent(agents.find(a => a.id === chosen)); paintAll()
 }
 const fit = () => { $('#send').disabled = !box.value.trim() }
 const choose = (id, isRead) => {
+  if (isRead && (view || id !== chosen)) forms('#log')
   if (isRead) view = ''
   if (chosen) drafts.set(chosen, box.value)
   if (id !== chosen) { chosen = id; box.value = drafts.get(id) ?? ''; $('#oops').hidden = true; fit() }
@@ -742,7 +925,7 @@ let fading
 const act = async what => { $('#oops').hidden = true; clearTimeout(fading); try { await what() } catch (e) { $('#oops').textContent = `Not done: ${e.message}`; $('#oops').hidden = false; fading = setTimeout(() => { $('#oops').hidden = true }, 9000); return false } return true }
 const send = async text => {
   const id = chosen
-  if (await act(() => call('/api/send', { id, text }))) { sending.set(id, [...(sending.get(id) ?? []), text]); draw(); $('#log').scrollTop = 1e9; return true }
+  if (await act(() => call('/api/send', { id, text }))) { wave($('#send')); sending.set(id, [...(sending.get(id) ?? []), text]); draw(); $('#log').scrollTop = 1e9; return true }
 }
 
 box.form.onsubmit = async e => { e.preventDefault(); const text = box.value.trim(); if (!text) return; box.value = ''; fit(); if (!await send(text)) { box.value = text; fit() } }
@@ -767,10 +950,17 @@ addEventListener('keydown', e => {
   $(`nav [data-id="${CSS.escape(chosen)}"]`)?.focus()
 })
 
+// A wave leaves an agent's place in the list when it starts, finishes or asks.
+let kinds = null
+const notice = () => {
+  const now = new Map(agents.map(a => [a.id, kind(a)]))
+  if (kinds) for (const [id, k] of now) if (kinds.get(id) !== k) wave($(`nav [data-id="${CSS.escape(id)}"]`))
+  kinds = now
+}
 const closed = (title, text) => { agents = []; chosen = null; drawn = {}; app.hidden = true; $('#empty').hidden = false; $('#empty').replaceChildren(el('div', {}, el('h1', { className: 'name', textContent: title }), el('p', { textContent: text }), el('pre', { textContent: 'doom ui' })), dither('gone', 5, '#ededf0')); paintAll() }
 ;(async () => {
   for (let version = 0; ;) {
-    try { ({ version, agents, own, start } = await call('/api/state?since=' + version)); draw() }
+    try { ({ version, agents, own, day = {}, start } = await call('/api/state?since=' + version)); draw(); notice() }
     catch (e) {
       if (e.code === 403) return closed('This address has expired', 'Open the page again from your terminal.')
       closed('doom ui has stopped', 'Your agents are still running. Start the page again from your terminal.'); version = 0
@@ -779,7 +969,7 @@ const closed = (title, text) => { agents = []; chosen = null; drawn = {}; app.hi
   }
 })()
 $('#send').append(dots('send')); $('#stop').prepend(dots('stop', 14)); $('#back').prepend(dots('back', 14))
-setInterval(() => agents.length && drawList(), 30000)
+setInterval(() => agents.length && (view === 'today' ? draw() : drawList()), 30000)
 fit()
 </script>
 </body>

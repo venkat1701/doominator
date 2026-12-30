@@ -24,6 +24,9 @@ const PANEL = {
   },
 } as const
 
+const TIMER: { each?: (ms: number) => any } = {}
+const NEWER = { version: '' }
+
 // Stands in for the machine: git's list of branches, and the doom program.
 const machine = (
   on: any,
@@ -39,7 +42,7 @@ const machine = (
   on('command.register', () => ({ value: { command: 'doom' } }))
   on('tool.register', () => ({ value: { tool: 'mcp__doom__say' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
-  on('clock.every', () => ({ deny: 'no timers in this test' }))
+  on('clock.every', (_: any, e: any) => TIMER.each?.(e.ms) ?? { deny: 'no timers in this test' })
   on('tool.call', () => ({ result: {} }))
   on('clock.now', () => ({ value: NOW * 1000 }))
   on('prompt.submit', (_: any, e: any) => {
@@ -63,6 +66,7 @@ const machine = (
     }
     if (e.argv[1] === 'sync')
       return team ? answer(0, JSON.stringify(team.now)) : answer(2, '')
+    if (e.argv[1] === 'update') return answer(0, e.argv[2] ? NEWER.version : 'Updated.')
     if (e.argv[1] === 'recall') return answer(0, JSON.stringify(fits))
     if (e.argv.includes('--json') && e.argv[1] === 'memory') return answer(0, JSON.stringify({ memory: OWN, connected: false }))
     if (['remember', 'note', 'agree', 'memory'].includes(e.argv[1])) return answer(0, 'Agreed.\n')
@@ -571,6 +575,86 @@ test('teammates learn which files this conversation holds, until it is shortened
     messages: [{ role: 'user', text: 'so far', toolUses: [] }],
   } as any)
   expect(await told()).not.toContain('--read=/code/shop/pay.ts')
+})
+
+test('what a teammate sends is looked at as it arrives', async ($, on) => {
+  const file = '/code/shop/.git/doom/arrived'
+  const team = { now: { ...(REMEMBERED.now as object), arrived: { file, mark: '7' } } }
+  const ran = machine(on, [], [], [], team)
+  let mark = '7'
+  let ticks = 0
+  // Each second passes in a moment, for as long as this test needs.
+  TIMER.each = async ms => {
+    if (ms !== 1000 || ++ticks > 40) return { deny: 'not in this test' }
+    await new Promise(done => setTimeout(done, 5))
+    return { value: undefined }
+  }
+  on('fs.read', (_: any, e: any) => (e.path === file ? { value: mark } : { deny: 'no such file' }))
+  const syncs = () => ran.filter(argv => argv[1] === 'sync').length
+  await start($)
+  await new Promise(done => setTimeout(done, 60))
+  expect(syncs()).toBe(1)
+  // Looked at once, even while doom still tells of the older one.
+  mark = '8'
+  await new Promise(done => setTimeout(done, 200))
+  TIMER.each = undefined
+  expect(syncs()).toBe(2)
+})
+
+test('an edit is sent to teammates soon after', async ($, on) => {
+  const ran = machine(on, [], [], [], REMEMBERED)
+  const waits: number[] = []
+  on('clock.after', async (_: any, e: any) => {
+    waits.push(e.ms)
+    await new Promise(done => setTimeout(done, e.ms / 100))
+    return { value: undefined }
+  })
+  await joined($)
+  ran.length = 0
+  const edit = { tool: 'Edit', file_path: '/code/shop/a.ts', old_string: 'a', new_string: 'b' }
+  await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+  await Promise.all([$.tool.call(edit as any), $.tool.call(edit as any)])
+  await new Promise(done => setTimeout(done, 200))
+  expect(waits).toEqual([8000, 2000])
+  expect(ran.filter(argv => argv[1] === 'sync' && !argv.includes('--local')).length).toBe(1)
+})
+
+test('a new version is announced, and one command gets it', async ($, on) => {
+  const ran = machine(on, [], [])
+  const said: string[] = []
+  on('ui.toast', (_: any, e: any) => {
+    said.push(e.text)
+    return { value: undefined }
+  })
+  await start($)
+  await new Promise(done => setTimeout(done, 50))
+  expect(said).toEqual([])
+  NEWER.version = '0.9.0'
+  await start($)
+  await new Promise(done => setTimeout(done, 50))
+  NEWER.version = ''
+  expect(said.join()).toContain('doominator 0.9.0 is out')
+  expect((await doom($, 'update')).text).toBe('Updated.')
+  expect(ran.some(argv => argv[1] === 'update' && argv.length === 2)).toBe(true)
+})
+
+test('doom hears where this conversation works, once', async ($, on) => {
+  const ran = machine(on, [], [], [], REMEMBERED)
+  await joined($)
+  const told = async (input: any) => {
+    ran.length = 0
+    await $.tool.call(input)
+    await $.tool.call({ tool: 'Edit', file_path: '/code/shop/a.ts', old_string: 'a', new_string: 'b' } as any)
+    return ran.filter(argv => argv[1] === 'sync').flatMap(argv => argv.filter(word => word.startsWith('--at=')))
+  }
+  const bash = (command: string) => told({ tool: 'Bash', command })
+  const edit = '--at=/code/shop/a.ts'
+  expect(await bash('S=/tmp/x; cd ~/code/side; python3 - <<E')).toEqual(['--at=~/code/side', edit])
+  expect(await bash('git -C "/code/my side" status && (cd ../other)')).toEqual(['--at=/code/my side', '--at=../other', edit])
+  expect(await bash('ls -la; echo abcd /code/elsewhere')).toEqual([edit])
+  // Looking at a file elsewhere is not working there; a helper's edit is.
+  expect(await told({ tool: 'Read', file_path: '/code/third/b.ts' })).toEqual([edit])
+  expect(await told({ tool: 'Write', file_path: '/code/third/b.ts', content: '', agentId: 'helper' })).toContain('--at=/code/third/b.ts')
 })
 
 test('a private note reaches Claude without a team, marked as private', async ($, on) => {

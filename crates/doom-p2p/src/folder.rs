@@ -104,6 +104,14 @@ impl Folder {
         std::fs::read(self.0.join("changed")).ok()
     }
 
+    /// A file that changes each time a teammate's work arrives, and what it
+    /// says now.
+    pub fn arrived(&self) -> (PathBuf, String) {
+        let file = self.0.join("arrived");
+        let mark = std::fs::read_to_string(&file).unwrap_or_default();
+        (file, mark)
+    }
+
     /// Windows leaves the time of an empty file alone when it is written empty
     /// again, so this always writes something new.
     pub fn stamp(&self, name: &str) -> std::io::Result<()> {
@@ -350,6 +358,7 @@ impl Folder {
         if !changes.is_empty() {
             self.git(&["update-ref", "--stdin"], changes.as_bytes())?;
             self.nudge()?;
+            self.stamp("arrived")?;
         }
         Ok(taken)
     }

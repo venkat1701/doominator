@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 publish = false
 
@@ -31,6 +31,7 @@ tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "proc
 tiny_http = { version = "0.12", default-features = false }
 tree-sitter = "0.27"
 tree-sitter-go = "0.25"
+tree-sitter-java = "0.23"
 tree-sitter-javascript = "0.25"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"

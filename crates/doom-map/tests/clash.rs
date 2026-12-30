@@ -295,3 +295,57 @@ fn unreadable_or_hostile_files_are_survived() {
     let deep = format!("x = {}1{}", "(".repeat(50_000), ")".repeat(50_000));
     changes("a.py", Some("x = 1"), Some(&deep));
 }
+
+const JAVA: &str = "
+package shop;
+
+import java.util.List;
+
+/** Orders. */
+public class Orders {
+    private int limit = 3;
+
+    public Orders(Store store) { this.store = store; }
+
+    @Override
+    public Order find(String id) {
+        return store.read(id);
+    }
+
+    void close() { store.close(); }
+
+    interface Store { Order read(String id); }
+}
+";
+
+#[test]
+fn java_is_read_down_to_its_methods() {
+    // Different methods of one class are different pieces.
+    let one = JAVA.replace("store.read(id)", "store.readNow(id)");
+    let two = JAVA.replace("store.close()", "store.closeAll()");
+    assert_eq!(between("Orders.java", JAVA, &one, &two), []);
+    let names = |after: &str| -> Vec<String> {
+        let found = changes("Orders.java", Some(JAVA), Some(after));
+        found.iter().map(|c| c.name.clone()).collect()
+    };
+    assert_eq!(names(&one), ["Orders.find"]);
+    assert_eq!(
+        names(&JAVA.replace("limit = 3", "limit = 4")),
+        ["Orders.limit"]
+    );
+    assert_eq!(
+        names(&JAVA.replace("Order read(String id)", "Order read(String id, int page)")),
+        ["Orders.Store.read"]
+    );
+}
+
+#[test]
+fn a_changed_java_method_clashes_with_new_code_that_calls_it() {
+    let shape = JAVA.replace("find(String id)", "find(String id, boolean isFresh)");
+    let caller = "class Page { Order show(Orders all) { return all.find(\"1\"); } }";
+    let found = clashes(
+        &changes("Orders.java", Some(JAVA), Some(&shape)),
+        &changes("Page.java", None, Some(caller)),
+    );
+    assert!(found.iter().any(|c| c.level == Level::Clash), "{found:?}");
+}

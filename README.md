@@ -49,7 +49,10 @@ irm https://github.com/venkat1701/doominator/releases/latest/download/install.ps
 
 You need Claude Code and Git 2.29 or newer. The installer adds the plugin to
 Claude Code and puts `doom` on your PATH, without root or administrator rights.
-Run it again to update.
+
+To update, type `/doom update` in Claude Code, then restart it. doominator asks
+GitHub twice a day whether there is a newer version and tells you; it never
+installs one by itself. To stop it asking, set `DOOM_NO_UPDATE_CHECK=1`.
 
 Or let your agent do it. Paste this into Claude Code:
 
@@ -113,7 +116,7 @@ The [plugin README](plugin/README.md) has the full list.
 Code is parsed with [tree-sitter](https://tree-sitter.github.io) and compared by
 function, class and type. That catches a call to something a teammate renamed,
 moved or removed, even when the two of you never touched the same file. It works
-for Python, TypeScript, JavaScript, Go and Rust.
+for Python, TypeScript, JavaScript, Java, Go and Rust.
 
 The check runs after each edit and doesn't use a model. On a generated repo with
 6,000 files and 8 teammates it took 0.24 s.
@@ -165,10 +168,13 @@ for anyone who can read the remote.
 ### What can my teammates see?
 
 Everyone in the team can see your name, your changed source files before you
-commit them, commits you haven't pushed, the first line of each task you give
+commit them, commits you haven't pushed, the names of other
+tracked files you changed, the first line of each task you give
 Claude, your agent's messages, and which code files it has read (up to 40).
 
-`/doom hide` hides the tasks and the files read. `/doom leave` takes your work
+This includes work in other worktrees of the project that your agent uses.
+
+`/doom hide` hides the tasks, those other file names and the files read. `/doom leave` takes your work
 back from teammates who are online. Someone who is away keeps what they last got,
 and so does someone you remove. Anyone in the team can approve or remove people.
 Tasks that look like they contain a password or key are held

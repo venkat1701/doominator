@@ -93,6 +93,23 @@ export const forget = () => {
   known = []
 }
 
+// Where this conversation works since the last sync: often a worktree beside
+// the folder it was opened in. doom tells which of these matter.
+let places: string[] = []
+const MOST_PLACES = 20
+const MOVES = /(?:^|[\n;&|({])\s*(?:cd|pushd|Set-Location|git\s+-C)\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|)"']+))/g
+export const visit = (file: unknown, command: unknown) => {
+  const found = typeof file === 'string' ? [file] : []
+  if (typeof command === 'string') {
+    for (const [, double, single, bare] of command.matchAll(MOVES)) {
+      // Git Bash on Windows writes C:\ as /c/.
+      found.push((double ?? single ?? bare ?? '').replace(/^\/([a-z])\//i, (all, drive) => (onWindows ? `${drive}:/` : all)))
+    }
+  }
+  places = [...new Set([...places, ...found.filter(Boolean)])].slice(-MOST_PLACES)
+}
+let onWindows = false
+
 // Private notes, and what the team decided for every project.
 let hasOwn = false
 export async function refreshOwn($: EngineInterface, isLocal: boolean) {
@@ -115,11 +132,16 @@ export async function allMemory($: EngineInterface) {
 export async function syncTeam($: EngineInterface, isLocal: boolean) {
   const by = await $.session.id().catch(() => undefined)
   const turn = ++asked
+  onWindows = isWindows($.plugin.root)
+  const at = places
   const ran = await $.process.run(
-    [program($.plugin.root), 'sync', '--json', ...(isLocal ? ['--local'] : []), ...(by ? [`--by=${by}`, ...known.map(path => `--read=${path}`)] : [])],
+    [program($.plugin.root), 'sync', '--json', ...(isLocal ? ['--local'] : []), ...(by ? [`--by=${by}`, ...known.map(path => `--read=${path}`)] : []), ...at.map(path => `--at=${path}`)],
     { timeoutMs: 40_000 },
   )
   const now = ran.exitCode === 0 ? (JSON.parse(ran.stdout) as Team) : null
+  if (now) {
+    places = places.filter(one => !at.includes(one))
+  }
   if (turn > answered) {
     answered = turn
     await update($, team, () => now)

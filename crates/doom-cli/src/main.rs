@@ -12,6 +12,7 @@ mod recall;
 mod system;
 mod team;
 mod ui;
+mod update;
 
 use clap::{Parser, Subcommand};
 use compare::{Comparison, Snapshot};
@@ -153,6 +154,12 @@ enum Task {
         #[arg(long, hide = true, requires = "text")]
         typed: bool,
     },
+    /// Get the newest version of doominator.
+    Update {
+        /// Only print its number, and only when it is newer than this one.
+        #[arg(long)]
+        check: bool,
+    },
     /// Keep the link to teammates' computers. Started when it is needed.
     #[command(hide = true)]
     Link { dir: PathBuf },
@@ -175,6 +182,9 @@ enum Task {
         /// A file that session has open in its conversation.
         #[arg(long, hide = true, requires = "by")]
         read: Vec<PathBuf>,
+        /// A file or folder where that session works, perhaps in another worktree.
+        #[arg(long, hide = true)]
+        at: Vec<PathBuf>,
     },
     /// Send a teammate's agent a message about code you both touch.
     Say {
@@ -290,6 +300,8 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             doom_p2p::serve(&dir).map_err(direct::refused)?;
             done(String::new())
         }
+        Task::Update { check: true } => done(update::check()?.unwrap_or_default()),
+        Task::Update { check: false } => done(update::run()?),
         Task::Pipe => {
             doom_p2p::pipe().map_err(direct::refused)?;
             done(String::new())
@@ -306,7 +318,8 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             json,
             by,
             read,
-        } => done(team::sync(local, json, by.map(|by| (by, read)))?),
+            at,
+        } => done(team::sync(local, json, by.map(|by| (by, read)), &at)?),
         Task::Say {
             act,
             to,

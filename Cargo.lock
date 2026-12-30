@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "doom-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "clap",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "doom-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -841,10 +841,11 @@ dependencies = [
 
 [[package]]
 name = "doom-map"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "tree-sitter",
  "tree-sitter-go",
+ "tree-sitter-java",
  "tree-sitter-javascript",
  "tree-sitter-python",
  "tree-sitter-rust",
@@ -853,7 +854,7 @@ dependencies = [
 
 [[package]]
 name = "doom-p2p"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "doom-core",
@@ -870,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "doom-sim"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "doom-core",
@@ -880,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "doom-store"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crc32fast",
  "doom-core",
@@ -3943,6 +3944,16 @@ name = "tree-sitter-go"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8560a4d2f835cc0d4d2c2e03cbd0dde2f6114b43bc491164238d333e28b16ea"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-java"
+version = "0.23.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0aa6cbcdc8c679b214e616fd3300da67da0e492e066df01bcf5a5921a71e90d6"
 dependencies = [
  "cc",
  "tree-sitter-language",

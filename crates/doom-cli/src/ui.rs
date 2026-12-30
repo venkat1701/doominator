@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const PAGE: &str = include_str!("ui.html");
@@ -26,6 +26,11 @@ const WAIT: Duration = Duration::from_secs(20);
 const GONE: Duration = Duration::from_secs(50);
 /// How old the page's copy of this person's own memory may get.
 const OWN_EVERY: Duration = Duration::from_secs(5);
+/// The page draws the last twelve hours, one column for every ten minutes.
+const STEP: u64 = 600;
+const STEPS: u64 = 72;
+/// Past this many the map of a project shows only a part of it.
+const MOST_FILES: usize = 50_000;
 const MAX_BODY: u64 = 4 * 1024 * 1024;
 
 #[derive(Default)]
@@ -51,6 +56,42 @@ struct State {
     own: Value,
     own_at: Option<Instant>,
     agents: BTreeMap<String, Agent>,
+    /// For each ten minutes, who worked (1) and who waited for the person (2).
+    /// Only kept while the page's server runs.
+    day: BTreeMap<u64, BTreeMap<String, u8>>,
+}
+
+impl State {
+    /// Add what the agents are doing now to the day. True if that is news.
+    fn note(&mut self) -> bool {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs() / STEP);
+        self.day.retain(|step, _| step + STEPS > now);
+        let mut is_new = false;
+        for (id, agent) in &self.agents {
+            let is_here = agent.heard.is_some_and(|at| at.elapsed() < GONE);
+            let is_asking = agent.ask.as_ref().is_some_and(|a| a.answer.is_none());
+            let level = match agent.report["status"].as_str() {
+                _ if !is_here => continue,
+                _ if is_asking => 2,
+                Some("waiting") => 2,
+                Some("busy") => 1,
+                _ => continue,
+            };
+            let seen = self
+                .day
+                .entry(now)
+                .or_default()
+                .entry(id.clone())
+                .or_default();
+            if *seen < level {
+                *seen = level;
+                is_new = true;
+            }
+        }
+        is_new
+    }
 }
 
 #[derive(Default)]
@@ -179,6 +220,7 @@ impl Hub {
     }
 
     fn touch(&self, state: &mut State) {
+        state.note();
         state.version += 1;
         self.changed.notify_all();
     }
@@ -227,7 +269,14 @@ impl Hub {
                 (200, Value::Null)
             }
             "/orders" => {
-                self.lock().agents.entry(id.clone()).or_default().heard = Some(Instant::now());
+                {
+                    let mut state = self.lock();
+                    state.agents.entry(id.clone()).or_default().heard = Some(Instant::now());
+                    // A long turn may report nothing for a while, but it is still work.
+                    if state.note() {
+                        self.touch(&mut state);
+                    }
+                }
                 let orders = self.wait(|state| {
                     let agent = state.agents.get_mut(&id)?;
                     (!agent.orders.is_empty()).then(|| std::mem::take(&mut agent.orders))
@@ -384,7 +433,7 @@ impl Hub {
                 .collect();
             return (
                 200,
-                json!({ "version": state.version, "agents": agents, "own": state.own, "start": start() }),
+                json!({ "version": state.version, "agents": agents, "own": state.own, "day": state.day, "start": start() }),
             );
         }
         let Some(body) = body(request) else {
@@ -398,6 +447,15 @@ impl Hub {
             return (404, json!({ "error": "that session has closed" }));
         };
         match url.as_str() {
+            "/api/files" => {
+                let root = ["root", "path"].map(|key| agent.report[key].as_str());
+                let root = root.into_iter().flatten().next().map(str::to_owned);
+                drop(state);
+                return (
+                    200,
+                    json!({ "files": root.map_or(vec![], |root| files(&root)) }),
+                );
+            }
             "/api/send" => {
                 let text = body["text"].as_str().unwrap_or_default().trim();
                 if text.is_empty() {
@@ -441,6 +499,22 @@ impl Hub {
         this.touch(&mut state);
         (200, json!({}))
     }
+}
+
+/// The files Git tracks in a project, for the map of it. They stay on this
+/// computer: only the page asks.
+fn files(root: &str) -> Vec<String> {
+    let out = Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output();
+    let names = out.map(|out| out.stdout).unwrap_or_default();
+    String::from_utf8_lossy(&names)
+        .split_terminator('\0')
+        .take(MOST_FILES)
+        .map(str::to_owned)
+        .collect()
 }
 
 fn answer(mut request: Request, reply: impl FnOnce(&mut Request) -> Reply) {

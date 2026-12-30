@@ -52,10 +52,13 @@ pub struct Edit {
 
 /// The working copy as it is now, without reading any file.
 pub struct Work {
+    root: PathBuf,
     pub head: String,
     pub branch: Option<String>,
     /// Everything that may differ from HEAD, tracked or not.
     files: Vec<String>,
+    /// Those of them that Git already keeps.
+    pub tracked: Vec<String>,
     /// Changes whenever HEAD or one of those files does.
     pub mark: String,
 }
@@ -128,6 +131,32 @@ impl Repo {
         Ok(repo)
     }
 
+    /// The copy of this project that holds its connection. Worktrees share the
+    /// one of the main copy, unless they have their own from before; then the
+    /// worktree this runs in is returned too.
+    pub fn joined() -> Result<(Self, Option<PathBuf>), Error> {
+        let here = Self::open()?;
+        if here.private_dir().join("key").exists() {
+            return Ok((here, None));
+        }
+        let shared = here.run(&["rev-parse", "--git-common-dir"])?;
+        let shared = here.root.join(shared.trim_end_matches(['\r', '\n']));
+        let main = shared.canonicalize().is_ok_and(|shared| {
+            shared.ends_with(".git") && here.git_dir.canonicalize().is_ok_and(|own| own != shared)
+        });
+        match shared.parent().filter(|_| main).map(Self::at) {
+            Some(Ok(main)) => Ok((main, Some(here.root.clone()))),
+            _ => Ok((here, None)),
+        }
+    }
+
+    /// Every working copy of this repository, this one included.
+    pub fn worktrees(&self) -> Result<Vec<PathBuf>, Error> {
+        let found = self.run(&["worktree", "list", "--porcelain"])?;
+        let found = found.lines().filter_map(|l| l.strip_prefix("worktree "));
+        Ok(found.map(PathBuf::from).collect())
+    }
+
     pub fn commit(&self, name: &str) -> Result<String, Error> {
         let wanted = format!("{name}^{{commit}}");
         let args = ["rev-parse", "--verify", "--quiet", "--end-of-options"];
@@ -140,15 +169,22 @@ impl Repo {
 
     /// What may have changed since HEAD, from one look at the file system.
     pub fn work(&self) -> Result<Work, Error> {
+        self.work_in(&self.root)
+    }
+
+    /// The same for another working copy of this repository.
+    pub fn work_in(&self, root: &Path) -> Result<Work, Error> {
         let args = ["status", "--porcelain=v2", "--branch", "-z"];
         let more = ["--untracked-files=all", "--no-renames"];
-        let out = self.git().args(args).args(more).output()?;
+        let mut git = self.git();
+        let out = git.current_dir(root).args(args).args(more).output()?;
         if !out.status.success() {
             return Err(Error::Git(text(&out.stderr)));
         }
         let mut head = String::new();
         let mut branch = None;
         let mut files = vec![];
+        let mut tracked = vec![];
         for entry in list(&out.stdout) {
             // The path follows a fixed number of fields.
             let fields = match entry.as_bytes()[0] {
@@ -170,6 +206,9 @@ impl Repo {
                 && !path.ends_with('/')
             {
                 files.push(path.to_owned());
+                if fields != 2 {
+                    tracked.push(path.to_owned());
+                }
             }
         }
         if head.is_empty() || head.starts_with('(') {
@@ -179,13 +218,15 @@ impl Repo {
         files.dedup();
         let mut seen = head.clone();
         for path in &files {
-            let _ = match self.root.join(path).symlink_metadata() {
+            let _ = match root.join(path).symlink_metadata() {
                 Ok(m) => write!(seen, "\0{path}\0{}", crate::system::stamp(&m)),
                 Err(_) => write!(seen, "\0{path}\0gone"),
             };
         }
         let mark = blake3::hash(seen.as_bytes()).to_hex().to_string();
         Ok(Work {
+            root: root.to_owned(),
+            tracked,
             head,
             branch,
             files,
@@ -196,7 +237,7 @@ impl Repo {
     /// HEAD plus the changed files `wanted` accepts, as a tree.
     pub fn tree(&self, work: &Work, wanted: impl Fn(&str) -> bool) -> Result<String, Error> {
         let files = work.files.iter().filter(|path| {
-            let size = self
+            let size = work
                 .root
                 .join(path)
                 .symlink_metadata()
@@ -205,8 +246,8 @@ impl Repo {
         });
         // A file can also be gone because a folder took its place.
         let (there, gone): (Vec<&String>, Vec<&String>) = files.partition(|path| {
-            let found = self.root.join(path).symlink_metadata();
-            found.is_ok_and(|m| !m.is_dir() || self.root.join(path).join(".git").exists())
+            let found = work.root.join(path).symlink_metadata();
+            found.is_ok_and(|m| !m.is_dir() || work.root.join(path).join(".git").exists())
         });
         if there.is_empty() && gone.is_empty() {
             return self.tree_of(&work.head);
@@ -215,6 +256,7 @@ impl Repo {
         let git = |args: &[&str]| {
             let mut git = self.git();
             git.env("GIT_INDEX_FILE", &index).args(args);
+            git.current_dir(&work.root);
             git
         };
         checked(git(&["read-tree", &work.head]).output()?)?;
@@ -287,7 +329,53 @@ impl Repo {
         }
     }
 
-    /// The same from older parts of git. It does not follow renamed files, so
+    /// Two of one person's working copies as a single one: a commit that has
+    /// the history of both, and its tree. Where Git cannot merge them, the
+    /// second one's files count. The same input gives the same commit.
+    pub fn combine(&self, one: (&str, &str), two: (&str, &str)) -> Result<(String, String), Error> {
+        let first = self.commit_tree(one.1, Some(one.0))?;
+        let second = self.commit_tree(two.1, Some(two.0))?;
+        let (mut tree, left) = self.merge(&first, &second)?;
+        if !left.is_empty() {
+            let start = self.tree_of(&self.starts(one.0, two.0)?[0])?;
+            tree = self.overlay(one.1, &start, two.1)?;
+        }
+        let dates = self.run(&["show", "-s", "--format=%ct", one.0, two.0])?;
+        let date = dates.lines().filter_map(|d| d.parse::<i64>().ok()).max();
+        let date = format!("@{} +0000", date.unwrap_or_default());
+        let mut git = self.git();
+        git.args(["commit-tree", &tree, "-p", one.0, "-p", two.0])
+            .args(["-m", "doominator"])
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date);
+        let made = checked(git.output()?)?;
+        Ok((made.trim().to_owned(), tree))
+    }
+
+    /// `tree` with what changed between two others put over it.
+    fn overlay(&self, tree: &str, from: &str, to: &str) -> Result<String, Error> {
+        let index = self.scratch.path().join("overlay");
+        let git = |args: &[&str]| {
+            let mut git = self.git();
+            git.env("GIT_INDEX_FILE", &index).args(args);
+            git
+        };
+        checked(git(&["read-tree", tree]).output()?)?;
+        let args = ["diff-tree", "-r", "-z", "--no-renames", from, to];
+        let changed = list(&self.git().args(args).output()?.stdout);
+        let mut entries = String::new();
+        for pair in changed.as_chunks::<2>().0 {
+            // `:mode mode id id status`, then the path. Mode 0 takes it out.
+            if let [_, mode, _, id, _] = pair[0].split(' ').collect::<Vec<_>>()[..] {
+                let _ = write!(entries, "{mode} {id}\t{}\0", pair[1]);
+            }
+        }
+        let args = ["update-index", "--add", "--replace", "-z", "--index-info"];
+        feed(&mut git(&args), entries.as_bytes())?;
+        Ok(checked(git(&["write-tree"]).output()?)?.trim().to_owned())
+    }
+
+    /// A merge from older parts of git. It does not follow renamed files, so
     /// it can report a conflict where a newer git finds none.
     fn merge_before_2_38(&self, one: &str, two: &str) -> Result<(String, Vec<String>), Error> {
         let start = self.starts(one, two)?.swap_remove(0);

@@ -41,6 +41,10 @@ const MOST_SAID: usize = 8;
 const MOST_READ: usize = 40;
 /// A session that has opened nothing new for this long has likely ended.
 const READ_SECONDS: i64 = 12 * 3_600;
+/// How long a worktree counts after an agent last worked in it.
+const PLACE_SECONDS: i64 = 3 * 86_400;
+/// How many worktrees are looked at besides the main copy, the latest first.
+const MOST_PLACES: usize = 4;
 /// The project's main line: the first of these that exists.
 const MAIN: [&str; 3] = ["origin/HEAD", "origin/main", "origin/master"];
 
@@ -69,6 +73,8 @@ struct Report {
     device: String,
     /// The project's folder, to match the paths in `touching`.
     root: String,
+    /// The worktrees that count as well.
+    places: Vec<String>,
     /// What this person's team sees them working on.
     doing: Doing,
     touching: Vec<Touch>,
@@ -151,6 +157,9 @@ struct Note {
     /// Files their agents have read and still have in their conversation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     read: Vec<String>,
+    /// Changed files whose content is not shared, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    also: Vec<String>,
 }
 
 /// One thing for this person's agent, or for the person.
@@ -170,8 +179,10 @@ pub struct Space {
     key: SigningKey,
     log: Log,
     names: BTreeMap<DeviceId, String>,
-    work: OnceCell<Work>,
-    tree: OnceCell<String>,
+    /// The main copy first, then the worktrees in use.
+    work: OnceCell<Vec<Work>>,
+    /// All of that as one commit to count history from, and one tree.
+    mine: OnceCell<(String, String)>,
 }
 
 /// Everyone's work beside mine, right now.
@@ -204,7 +215,7 @@ struct Known {
 }
 
 pub fn join(name: Option<String>) -> Result<String, Error> {
-    let repo = Repo::open()?;
+    let (repo, _) = Repo::joined()?;
     if repo.private_dir().join("key").exists() {
         return Ok("Already connected.\n".into());
     }
@@ -218,7 +229,7 @@ pub fn join(name: Option<String>) -> Result<String, Error> {
 
 /// Show, change or hide what teammates see this person working on.
 pub fn doing(text: Option<&str>, hide: bool, show: bool, typed: bool) -> Result<String, Error> {
-    let space = Space::open(Repo::open()?)?;
+    let space = Space::here()?;
     let mut doing = space.doing();
     if hide || show {
         doing.hidden = hide;
@@ -350,8 +361,10 @@ pub fn sync(
     local: bool,
     json: bool,
     read: Option<(String, Vec<PathBuf>)>,
+    at: &[PathBuf],
 ) -> Result<String, Error> {
-    let mut space = Space::open(Repo::open()?)?;
+    let mut space = Space::here()?;
+    space.visit(at)?;
     if let Some((by, paths)) = read {
         space.learn(by, &paths)?;
     }
@@ -359,6 +372,11 @@ pub fn sync(
     if let Some(folder) = direct.as_ref().filter(|_| !local) {
         folder.start().map_err(direct::refused)?;
     }
+    // Read before looking, so what arrives meanwhile is not missed.
+    let arrived = direct.as_ref().map(|folder| {
+        let (file, mark) = folder.arrived();
+        serde_json::json!({ "file": file, "mark": mark })
+    });
     let links = direct.as_ref().map(direct::links);
     let fresh = !local
         && space.share().and_then(|()| space.repo.fetch_team()).is_ok()
@@ -368,6 +386,7 @@ pub fn sync(
     let print = |found: String| {
         let mut found: serde_json::Value = serde_json::from_str(&found).ok()?;
         found["fresh"] = fresh.into();
+        found["arrived"] = arrived.clone().into();
         // What changes by the minute stays out of what is saved.
         found["direct"] = serde_json::to_value(&links).ok()?;
         Some(format!("{found}\n"))
@@ -404,7 +423,7 @@ pub fn sync(
 }
 
 pub fn say(word: Word, to: &str, text: &str, i_write: bool) -> Result<String, Error> {
-    let mut space = Space::open(Repo::open()?)?;
+    let mut space = Space::here()?;
     let peers = space.look()?.peers;
     let me = space.me();
     let peer = one_called(&peers, to)?;
@@ -462,7 +481,7 @@ pub fn say(word: Word, to: &str, text: &str, i_write: bool) -> Result<String, Er
 
 /// The whole conversation between this person's agent and others.
 pub fn talk(with: Option<&str>) -> Result<String, Error> {
-    let mut space = Space::open(Repo::open()?)?;
+    let mut space = Space::here()?;
     let peers = space.look()?.peers;
     let chosen = match with {
         Some(name) => vec![one_called(&peers, name)?],
@@ -478,7 +497,7 @@ pub fn talk(with: Option<&str>) -> Result<String, Error> {
 
 /// Remember that this answer reached the person's agent.
 pub fn seen(id: &str) -> Result<String, Error> {
-    let space = Space::open(Repo::open()?)?;
+    let space = Space::here()?;
     let path = space.dir.join("seen");
     let mut all = std::fs::read_to_string(&path).unwrap_or_default();
     let _ = writeln!(all, "{}", plain(id, 100));
@@ -487,7 +506,7 @@ pub fn seen(id: &str) -> Result<String, Error> {
 }
 
 pub fn attempt(with: &str, command: &[String]) -> Result<ExitCode, Error> {
-    let mut space = Space::open(Repo::open()?)?;
+    let mut space = Space::here()?;
     let View { mine, peers, .. } = space.look()?;
     let peer = one_called(&peers, with)?;
     let theirs = work_ref(peer.device);
@@ -513,7 +532,12 @@ pub fn attempt(with: &str, command: &[String]) -> Result<ExitCode, Error> {
 impl Space {
     /// The project this runs in.
     pub fn here() -> Result<Self, Error> {
-        Self::open(Repo::open()?)
+        let (repo, place) = Repo::joined()?;
+        let space = Self::open(repo)?;
+        if let Some(place) = place {
+            space.visit(&[place])?;
+        }
+        Ok(space)
     }
 
     /// Make a key for this repository and tell everyone else who it is.
@@ -606,7 +630,7 @@ impl Space {
             names: BTreeMap::new(),
             dir,
             work: OnceCell::new(),
-            tree: OnceCell::new(),
+            mine: OnceCell::new(),
         })
     }
 
@@ -647,7 +671,9 @@ impl Space {
     /// Everything a report depends on.
     fn situation(&self, refs: &[Ref]) -> Result<Key, Error> {
         let mut key = Key::new();
-        key.add(&self.work()?.mark);
+        for work in self.work()? {
+            key.add(&work.mark);
+        }
         for one in refs {
             key.add(&one.name);
             key.add(&one.commit);
@@ -659,26 +685,114 @@ impl Space {
         Ok(key)
     }
 
-    fn work(&self) -> Result<&Work, Error> {
+    /// Worktrees agents worked in lately, the latest first.
+    fn places(&self) -> Vec<PathBuf> {
+        let mut all: Vec<_> = self.visits().into_iter().collect();
+        all.retain(|(path, at)| now() - at <= PLACE_SECONDS && Path::new(path).is_dir());
+        all.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        let all = all.into_iter().take(MOST_PLACES);
+        all.map(|(path, _)| path.into()).collect()
+    }
+
+    fn visits(&self) -> BTreeMap<String, i64> {
+        let saved = std::fs::read(self.dir.join("places")).unwrap_or_default();
+        serde_json::from_slice(&saved).unwrap_or_default()
+    }
+
+    /// Note the worktrees these files or folders are in. Agents often work in
+    /// one beside the copy their session was opened in.
+    fn visit(&self, paths: &[PathBuf]) -> Result<(), Error> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let root = self.repo.root();
+        let trees = self.repo.worktrees()?.into_iter();
+        let trees: Vec<_> = trees
+            .filter_map(|tree| Some((tree.canonicalize().ok()?, tree)))
+            .collect();
+        let main = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        let mut visits = self.visits();
+        let before = visits.clone();
+        for path in paths {
+            let path = match path
+                .strip_prefix("~")
+                .or_else(|_| path.strip_prefix("$HOME"))
+            {
+                Ok(rest) => crate::system::home()?.join(rest),
+                Err(_) => path.clone(),
+            };
+            // A file that was just deleted still says where the work is.
+            let Some(path) = path.ancestors().find_map(|p| p.canonicalize().ok()) else {
+                continue;
+            };
+            let inside = trees.iter().filter(|(real, _)| path.starts_with(real));
+            let nearest = inside.max_by_key(|(real, _)| real.components().count());
+            if let Some((_, tree)) = nearest.filter(|(real, _)| *real != main) {
+                visits.insert(tree.display().to_string(), now());
+            }
+        }
+        visits.retain(|_, at| now() - *at <= PLACE_SECONDS);
+        if visits != before {
+            let visits = serde_json::to_vec(&visits).expect("plain data always encodes");
+            save_for_good(&self.dir.join("places"), &visits)?;
+        }
+        Ok(())
+    }
+
+    fn work(&self) -> Result<&[Work], Error> {
         if self.work.get().is_none() {
-            let _ = self.work.set(self.repo.work()?);
+            let mut all = vec![self.repo.work()?];
+            // A worktree that is half set up must not stop the rest.
+            let places = self.places().into_iter();
+            all.extend(places.filter_map(|place| self.repo.work_in(&place).ok()));
+            let _ = self.work.set(all);
         }
         Ok(self.work.get().expect("just set"))
     }
 
     /// This person's shared files as a tree Git can read.
     fn tree(&self) -> Result<&str, Error> {
-        if self.tree.get().is_none() {
-            let tree = self.repo.tree(self.work()?, doom_map::reads)?;
-            self.cache.put("tree", &self.tree_key()?, &tree);
-            let _ = self.tree.set(tree);
+        Ok(&self.mine()?.1)
+    }
+
+    fn mine(&self) -> Result<&(String, String), Error> {
+        if self.mine.get().is_none() {
+            let mut all = self.work()?.iter();
+            let first = all.next().expect("the main copy is always there");
+            let tree = self.repo.tree(first, doom_map::reads)?;
+            let mut mine = (first.head.clone(), tree);
+            for work in all {
+                let tree = self.repo.tree(work, doom_map::reads)?;
+                let both = self.repo.combine((&mine.0, &mine.1), (&work.head, &tree));
+                match both {
+                    Ok(both) => mine = both,
+                    // A branch with a history of its own has nothing to compare.
+                    Err(Error::NoCommonHistory) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            let known = format!("{} {}", mine.0, mine.1);
+            self.cache.put("mine", &self.tree_key()?, &known);
+            let _ = self.mine.set(mine);
         }
-        Ok(self.tree.get().expect("just set"))
+        Ok(self.mine.get().expect("just set"))
+    }
+
+    /// Changed files that Git keeps but this cannot read, by name.
+    fn also(&self) -> Result<Vec<String>, Error> {
+        if self.doing().hidden {
+            return Ok(vec![]);
+        }
+        let all = self.work()?.iter().flat_map(|work| &work.tracked);
+        let all: BTreeSet<&String> = all.filter(|path| !doom_map::reads(path)).collect();
+        Ok(all.into_iter().take(MOST_FILES).cloned().collect())
     }
 
     fn tree_key(&self) -> Result<Key, Error> {
         let mut key = Key::new();
-        key.add(&self.work()?.mark);
+        for work in self.work()? {
+            key.add(&work.mark);
+        }
         Ok(key)
     }
 
@@ -752,11 +866,16 @@ impl Space {
 
     /// Note which files a session has read, keeping only those the team has.
     fn learn(&self, by: String, paths: &[PathBuf]) -> Result<(), Error> {
-        let root = self.repo.root();
-        let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        let mut roots = self.places();
+        roots.push(self.repo.root().to_owned());
+        let roots = roots.iter().filter_map(|root| root.canonicalize().ok());
+        let mut roots: Vec<PathBuf> = roots.collect();
+        // A worktree can be inside the main copy.
+        roots.sort_by_key(|root| std::cmp::Reverse(root.components().count()));
         let inside = |path: &PathBuf| {
             let path = path.canonicalize().ok()?;
-            let path = path.strip_prefix(&real).ok()?.to_str()?;
+            let path = roots.iter().find_map(|root| path.strip_prefix(root).ok())?;
+            let path = path.to_str()?;
             // Git writes `/` on every system.
             let path = path.replace(std::path::MAIN_SEPARATOR, "/");
             doom_map::reads(&path).then_some(path)
@@ -798,22 +917,24 @@ impl Space {
 
     fn share(&self) -> Result<(), Error> {
         let me = hex(&self.me().0);
-        let work = self.work()?;
         let log = std::fs::read(self.dir.join("log")).unwrap_or_default();
         let note = Note {
             doing: self.doing().shared().map(str::to_owned),
             read: self.read(),
+            also: self.also()?,
         };
         let note = serde_json::to_string(&note).expect("plain data always encodes");
-        let tree = match self.cache.get("tree", &self.tree_key()?) {
+        let mine = match self.cache.get("mine", &self.tree_key()?) {
             Some(known) => known,
-            None => self.tree()?.to_owned(),
+            None => {
+                let (at, tree) = self.mine()?;
+                format!("{at} {tree}")
+            }
         };
         let now = [
             // Sent again every week, since silence for two means someone left.
             format!(
-                "{} {tree} {} {}",
-                work.head,
+                "{mine} {} {}",
                 blake3::hash(note.as_bytes()),
                 now() / (7 * 86_400)
             ),
@@ -824,7 +945,8 @@ impl Space {
         let mut last = last.lines();
         let mut refs = vec![];
         if last.next() != Some(&now[0]) {
-            let commit = self.repo.work_commit(self.tree()?, &work.head, &note)?;
+            let (at, tree) = self.mine()?;
+            let commit = self.repo.work_commit(tree, at, &note)?;
             refs.push((format!("refs/doom/work/{me}"), Some(commit)));
         }
         if last.next() != Some(&now[1]) {
@@ -844,7 +966,8 @@ impl Space {
 
     /// Connected teammates with recent work, compared with mine.
     fn view(&self, refs: &[Ref]) -> Result<View, Error> {
-        let mine = Snapshot::new(self.work()?.head.clone(), self.tree()?.to_owned(), None);
+        let (at, tree) = self.mine()?.clone();
+        let mine = Snapshot::new(at, tree, None);
         let main = MAIN.iter().find_map(|name| {
             let name = format!("refs/remotes/{name}");
             refs.iter().find(|one| one.name == name)
@@ -922,7 +1045,7 @@ impl Space {
                 lines,
                 doing: task(&team.note),
                 read: read(&team.note),
-                touching: Self::touched(&all, main, theirs),
+                touching: with_names(Self::touched(&all, main, theirs), also(&team.note)),
             });
         }
         // Two people can share a name, and every name must mean one of them.
@@ -933,7 +1056,7 @@ impl Space {
             }
         }
         Ok(View {
-            touching: Self::touched(&all, main, &mine),
+            touching: with_names(Self::touched(&all, main, &mine), self.also()?),
             mine,
             peers,
             others,
@@ -1091,6 +1214,10 @@ impl Space {
             device: short(self.me()),
             me: self.names.get(&self.me()).cloned().unwrap_or_default(),
             root: self.repo.root().display().to_string(),
+            places: {
+                let places = self.places().into_iter();
+                places.map(|place| place.display().to_string()).collect()
+            },
             doing: self.doing(),
             touching: view.touching,
             fresh,
@@ -1523,6 +1650,27 @@ fn read(note: &str) -> Vec<String> {
     let note: Note = serde_json::from_str(note).unwrap_or_default();
     let all: BTreeSet<String> = note.read.into_iter().collect();
     all.into_iter().take(MOST_READ).collect()
+}
+
+/// Changed files someone named without sharing what is in them.
+fn also(note: &str) -> Vec<String> {
+    let note: Note = serde_json::from_str(note).unwrap_or_default();
+    note.also.into_iter().take(MOST_FILES).collect()
+}
+
+fn with_names(mut all: Vec<Touch>, more: Vec<String>) -> Vec<Touch> {
+    for path in more {
+        let path = plain(&path, 300);
+        if !all.iter().any(|one| one.path == path) {
+            all.push(Touch {
+                path,
+                names: vec![],
+            });
+        }
+    }
+    all.sort_by(|a, b| a.path.cmp(&b.path));
+    all.truncate(MOST_FILES);
+    all
 }
 
 /// The task in what someone sent along with their work.

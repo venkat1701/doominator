@@ -64,7 +64,7 @@ pub fn links(folder: &Folder) -> Links {
 }
 
 fn here() -> Result<(Repo, Folder), Error> {
-    let repo = Repo::open()?;
+    let (repo, _) = Repo::joined()?;
     let dir = repo.private_dir();
     if !dir.join("key").exists() {
         return Err(refused("not connected yet; start with: doom invite"));
@@ -77,7 +77,7 @@ fn here() -> Result<(Repo, Folder), Error> {
 
 /// Set this project up to link directly. Nothing is left behind if it fails.
 fn begin(name: Option<String>) -> Result<(Folder, String), Error> {
-    let repo = Repo::open()?;
+    let (repo, _) = Repo::joined()?;
     let dir = repo.private_dir();
     let made = Folder::make(&dir, repo.objects()).map_err(refused);
     let joined = made.and_then(|folder| {
@@ -92,7 +92,7 @@ fn begin(name: Option<String>) -> Result<(Folder, String), Error> {
 }
 
 pub fn invite(name: Option<String>, relay: Option<&str>) -> Result<String, Error> {
-    let is_new = !Repo::open()?.private_dir().join("key").exists();
+    let is_new = !Repo::joined()?.0.private_dir().join("key").exists();
     if !is_new && relay.is_some() {
         return Err(refused(
             "the relay is chosen when the team starts; to change it, everyone runs `doom leave` first",
@@ -129,7 +129,7 @@ pub fn invite(name: Option<String>, relay: Option<&str>) -> Result<String, Error
 pub fn join(link: &str, name: Option<String>) -> Result<String, Error> {
     let invite = Invite::read(link)
         .ok_or_else(|| refused("that is not a whole invite link; copy all of it"))?;
-    if Repo::open()?.private_dir().join("key").exists() {
+    if Repo::joined()?.0.private_dir().join("key").exists() {
         return Err(refused(
             "already connected; to change teams, first run: doom leave",
         ));

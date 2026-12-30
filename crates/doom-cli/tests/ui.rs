@@ -342,3 +342,46 @@ fn setup_adds_the_plugin_to_claude_code_and_takes_it_out() {
         asked()
     );
 }
+
+#[test]
+fn the_day_keeps_when_an_agent_worked_and_when_it_waited() {
+    let ui = ui();
+    let report = |id: &str, status| ui.session("/report", &json!({ "id": id, "status": status }));
+    // The strongest thing seen in each ten minutes, for one agent.
+    let seen = |id: &str| {
+        let (_, state) = ui.page("GET", "/api/state?since=0", &Value::Null);
+        let day = state["day"].as_object().expect("a day").clone();
+        day.values().filter_map(|step| step[id].as_u64()).max()
+    };
+    report("a", "idle");
+    assert_eq!(seen("a"), None);
+    report("a", "busy");
+    report("b", "busy");
+    assert_eq!(seen("a"), Some(1));
+    report("a", "waiting");
+    report("a", "idle");
+    assert_eq!((seen("a"), seen("b")), (Some(2), Some(1)));
+}
+
+#[test]
+fn the_map_lists_the_files_of_an_open_project_only() {
+    let ui = ui();
+    let dir = ui.home.path().join("shop");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/cart é.py"), "").unwrap();
+    std::fs::write(dir.join("private.txt"), "").unwrap();
+    let git = |args: &[&str]| {
+        let done = Command::new("git").args(args).current_dir(&dir).status();
+        assert!(done.unwrap().success());
+    };
+    git(&["init", "-q"]);
+    git(&["add", "src"]);
+    let files = |id: &str| ui.page("POST", "/api/files", &json!({ "id": id }));
+    assert_eq!(files("a").0, 404);
+    ui.session(
+        "/report",
+        &json!({ "id": "a", "status": "idle", "path": dir.join("src"), "root": dir }),
+    );
+    // Only what Git tracks, named from the top of the project.
+    assert_eq!(files("a"), (200, json!({ "files": ["src/cart é.py"] })));
+}
