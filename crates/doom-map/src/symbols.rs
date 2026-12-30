@@ -108,7 +108,8 @@ pub(crate) fn symbols(path: &str, source: &str) -> Option<BTreeMap<String, Symbo
             step.body = None;
             if !definition.all_shape {
                 // `const f = (a) => {…}` keeps its body inside its value.
-                let value = node.child_by_field_name("value");
+                let holder = node.child_by_field_name("declarator").unwrap_or(node);
+                let value = holder.child_by_field_name("value");
                 step.body = [Some(node), value]
                     .into_iter()
                     .flatten()

@@ -573,6 +573,25 @@ test('teammates learn which files this conversation holds, until it is shortened
   expect(await told()).not.toContain('--read=/code/shop/pay.ts')
 })
 
+test('doom hears where this conversation works, once', async ($, on) => {
+  const ran = machine(on, [], [], [], REMEMBERED)
+  await joined($)
+  const told = async (input: any) => {
+    ran.length = 0
+    await $.tool.call(input)
+    await $.tool.call({ tool: 'Edit', file_path: '/code/shop/a.ts', old_string: 'a', new_string: 'b' } as any)
+    return ran.filter(argv => argv[1] === 'sync').flatMap(argv => argv.filter(word => word.startsWith('--at=')))
+  }
+  const bash = (command: string) => told({ tool: 'Bash', command })
+  const edit = '--at=/code/shop/a.ts'
+  expect(await bash('S=/tmp/x; cd ~/code/side; python3 - <<E')).toEqual(['--at=~/code/side', edit])
+  expect(await bash('git -C "/code/my side" status && (cd ../other)')).toEqual(['--at=/code/my side', '--at=../other', edit])
+  expect(await bash('ls -la; echo abcd /code/elsewhere')).toEqual([edit])
+  // Looking at a file elsewhere is not working there; a helper's edit is.
+  expect(await told({ tool: 'Read', file_path: '/code/third/b.ts' })).toEqual([edit])
+  expect(await told({ tool: 'Write', file_path: '/code/third/b.ts', content: '', agentId: 'helper' })).toContain('--at=/code/third/b.ts')
+})
+
 test('a private note reaches Claude without a team, marked as private', async ($, on) => {
   OWN.push({ ...memo('me-1', 'agreed', 'Explain refunds simply'), scope: 'me' })
   try {

@@ -236,3 +236,41 @@ fn a_wrong_link_or_another_project_gets_nowhere() {
     doom(&maya, &["remove", "Arjun"]);
     assert!(refused(&maya, &["approve", "Arjun"]).contains("nobody"));
 }
+
+/// Both agents were opened in the main copy and work in worktrees beside it.
+#[test]
+fn java_work_in_worktrees_reaches_the_other_computer() {
+    let place = Place::new();
+    let start = place.all.path().join("start");
+    let java = "class Pages {\n    int read(int id) { return id; }\n\n\n    void close() {}\n}\n";
+    std::fs::write(start.join("Pages.java"), java).unwrap();
+    git(&start, &["add", "."]);
+    git(&start, &["commit", "-qm", "pages"]);
+    let (maya, link) = place.host("Maya");
+    let arjun = place.join("Arjun", &maya, &link);
+    let work = |main: &Path, name: &str, text: &str| {
+        let side = place.all.path().join(name);
+        let at = side.to_str().unwrap();
+        git(main, &["worktree", "add", "-q", "-b", name, at]);
+        std::fs::write(side.join("Pages.java"), text).unwrap();
+        git(&side, &["commit", "-qam", name]);
+        doom(main, &["sync", "--json", &format!("--at={at}")]);
+    };
+    work(
+        &maya,
+        "maya-side",
+        &java.replace("return id;", "return id + 1;"),
+    );
+    let seen = until(&arjun, "the file", |now| {
+        now["people"][0]["touching"][0]["path"] == "Pages.java"
+    });
+    assert_eq!(seen["people"][0]["touching"][0]["names"][0], "Pages.read");
+    work(
+        &arjun,
+        "arjun-side",
+        &java.replace("return id;", "return id * 2;"),
+    );
+    until(&maya, "the clash", |now| {
+        now["people"][0]["state"] == "clash"
+    });
+}

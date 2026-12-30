@@ -5,6 +5,7 @@ use tree_sitter::{Language as Grammar, Node};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Language {
     Go,
+    Java,
     JavaScript,
     Python,
     Rust,
@@ -25,6 +26,7 @@ impl Language {
     pub fn of(path: &str) -> Option<Self> {
         Some(match path.rsplit_once('.')?.1 {
             "go" => Self::Go,
+            "java" => Self::Java,
             "js" | "jsx" | "mjs" | "cjs" => Self::JavaScript,
             "py" | "pyi" => Self::Python,
             "rs" => Self::Rust,
@@ -37,6 +39,7 @@ impl Language {
     pub fn grammar(self) -> Grammar {
         match self {
             Self::Go => tree_sitter_go::LANGUAGE,
+            Self::Java => tree_sitter_java::LANGUAGE,
             Self::JavaScript => tree_sitter_javascript::LANGUAGE,
             Self::Python => tree_sitter_python::LANGUAGE,
             Self::Rust => tree_sitter_rust::LANGUAGE,
@@ -54,6 +57,15 @@ impl Language {
             (Self::Go, "function_declaration" | "method_declaration") => (false, false),
             (Self::Go, "type_spec" | "type_alias") => (false, true),
             (Self::Go, "const_spec" | "var_spec") => (false, false),
+            (Self::Java, kind) => match kind {
+                "class_declaration" | "interface_declaration" | "enum_declaration" => (true, false),
+                "record_declaration" | "annotation_type_declaration" => (true, false),
+                "method_declaration" | "constructor_declaration" => (false, false),
+                "compact_constructor_declaration" | "field_declaration" => (false, false),
+                "constant_declaration" => (false, false),
+                "enum_constant" | "annotation_type_element_declaration" => (false, true),
+                _ => return None,
+            },
             (Self::Rust, "function_item" | "macro_definition") => (false, false),
             (Self::Rust, "const_item" | "static_item") => (false, false),
             (Self::Rust, "struct_item" | "enum_item" | "union_item" | "type_item") => (false, true),
@@ -72,9 +84,11 @@ impl Language {
             _ => return None,
         };
         let text = |node: Node| source[node.byte_range()].to_owned();
+        // `int limit = 3` keeps its name beside its value.
+        let named = node.child_by_field_name("declarator").unwrap_or(node);
         let mut name = ["name", "property", "type"]
             .into_iter()
-            .find_map(|field| node.child_by_field_name(field))
+            .find_map(|field| named.child_by_field_name(field))
             .map(text)?;
         if let Some(receiver) = node.child_by_field_name("receiver") {
             // `(s *Auth[T])` belongs to `Auth`.

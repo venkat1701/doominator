@@ -12,6 +12,7 @@ import {
   learn,
   refreshOwn,
   syncTeam,
+  visit,
   tellPage,
 } from './agents'
 
@@ -141,7 +142,7 @@ const hint = async ($: EngineInterface, path: unknown) => {
     .filter(({ state }) => state === 'clear')
     .flatMap(({ who, doing, touching }) =>
       touching
-        .filter(one => path === `${now?.root}/${one.path}`)
+        .filter(one => [now?.root, ...(now?.places ?? [])].some(root => path === `${root}/${one.path}`))
         .map(one => ({ who, doing, ...one, id: `${who}\n${one.path}` })),
     )
     .filter(({ id }) => !past.includes(id))
@@ -546,6 +547,11 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
     void tellPage($)
+    // Reading in another worktree is not working there, but a command may be.
+    visit(
+      EDITS.includes(e.tool) && 'file_path' in e ? e.file_path : undefined,
+      'command' in e ? e.command : undefined,
+    )
     // A subagent's reading never reaches this conversation.
     if (e.agentId === undefined && 'file_path' in e && ran.deny === undefined && !ran.isError) {
       learn(e.file_path)

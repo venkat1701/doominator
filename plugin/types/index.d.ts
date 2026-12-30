@@ -50,6 +50,7 @@ export type Team = {
   me: string
   device: string
   root: string
+  places?: string[]
   /** What teammates see this person working on. */
   doing: { text: string | null; hidden: boolean; held: boolean }
   touching: Touch[]
