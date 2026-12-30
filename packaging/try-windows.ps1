@@ -51,6 +51,24 @@ Assert 'it makes an invite' ($LASTEXITCODE -eq 0 -and $said -like '*doom1-*')
 # The link in the background writes this once it runs.
 foreach ($try in 1..30) { if (-not (Test-Path .git\doom\status)) { Start-Sleep 1 } }
 Assert 'the background link runs' (Test-Path .git\doom\status)
+
+# A teammate who pastes the one line, in a folder that is not the project.
+$copy = "$shop-copy"
+git clone -q $shop $copy
+$known = @{ projects = @{ $copy = @{ hasTrustDialogAccepted = $true } } }
+[IO.File]::WriteAllText("$env:USERPROFILE\.claude.json", ($known | ConvertTo-Json -Depth 5))
+$env:DOOM_JOIN = [regex]::Match($said, 'doom1-[0-9a-f]+').Value
+Set-Location $env:RUNNER_TEMP
+Invoke-RestMethod "$env:DOOM_FROM/install.ps1" | Invoke-Expression
+Assert 'it found the project' (Test-Path "$copy\.git\doom\key")
+Set-Location $shop
+foreach ($try in 1..30) {
+    $asking = doom approve | Out-String
+    if ($asking -like '*asks to join*') { break }
+    Start-Sleep 1
+}
+Assert 'the teammate asks to join' ($asking -like '*asks to join*')
+Set-Location $copy; doom leave | Out-Null; Set-Location $shop
 doom leave | Out-Null
 Assert 'it leaves' ($LASTEXITCODE -eq 0 -and -not (Test-Path .git\doom))
 Stop-Process $server

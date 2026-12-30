@@ -78,6 +78,16 @@ pub fn stop(session: &str) -> Result<(), Error> {
     run(claude().args(["stop", &id])).map(|_| ())
 }
 
+/// Whether Claude Code has the plugin, and it is on.
+pub fn is_set_up() -> Result<bool, Error> {
+    let said = run(claude().args(["plugin", "list", "--json"]))?;
+    let all: Value = serde_json::from_str(&said)
+        .map_err(|_| Error::Refused("its list of plugins could not be read".into()))?;
+    let name = format!("doom@{MARKET}");
+    let mut all = all.as_array().into_iter().flatten();
+    Ok(all.any(|one| one["id"] == *name && one["enabled"] == true))
+}
+
 /// Add the plugin this program came with to Claude Code, or take it out.
 pub fn setup(plugin: Option<&Path>, remove: bool) -> Result<String, Error> {
     if remove {
@@ -98,7 +108,7 @@ pub fn setup(plugin: Option<&Path>, remove: bool) -> Result<String, Error> {
     run(claude().args(["plugin", "marketplace", "add"]).arg(app))?;
     let name = format!("doom@{MARKET}");
     run(claude().args(["plugin", "install", &name, "--scope", "user"]))?;
-    Ok("Added to Claude Code. It is on in every session you start from now.\n".into())
+    Ok("Added to Claude Code. It is on in every session you start from now. In windows that are already open, type /reload-plugins\n".into())
 }
 
 fn is_id(word: &str) -> bool {

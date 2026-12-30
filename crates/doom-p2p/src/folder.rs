@@ -14,6 +14,7 @@ use crate::{Invite, hex, unhex};
 use doom_core::event::DeviceId;
 use ed25519_dalek::SigningKey;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -55,7 +56,7 @@ impl Folder {
             std::fs::create_dir_all(dir.join(name))?;
         }
         let folder = Self(dir.to_owned());
-        let mut init = clean("git");
+        let mut init = clean(crate::git());
         init.args(["init", "--quiet", "--bare", "--template="])
             .arg(folder.store());
         output(&mut init, b"")?;
@@ -102,6 +103,10 @@ impl Folder {
     /// Different after every nudge.
     pub fn nudged(&self) -> Option<Vec<u8>> {
         std::fs::read(self.0.join("changed")).ok()
+    }
+
+    pub fn nudge_time(&self) -> Option<SystemTime> {
+        self.0.join("changed").metadata().ok()?.modified().ok()
     }
 
     /// A file that changes each time a teammate's work arrives, and what it
@@ -194,7 +199,9 @@ impl Folder {
     pub fn invite(&self) -> Res<Invite> {
         let path = self.0.join("invite");
         if let Some(open) = self.open_invite() {
-            return Ok(open);
+            // One saved by an older version does not say which project it is for.
+            let project = self.space()?.first_chunk().copied();
+            return Ok(Invite { project, ..open });
         }
         let mut secret = [0; 16];
         getrandom::fill(&mut secret).map_err(|e| e.to_string())?;
@@ -202,6 +209,7 @@ impl Folder {
             host: self.me()?.0,
             secret,
             relay: self.relay(),
+            project: self.space()?.first_chunk().copied(),
         };
         let mut file = tempfile::NamedTempFile::new_in(&self.0)?;
         file.write_all(invite.link().as_bytes())?;
@@ -236,7 +244,58 @@ impl Folder {
     // From here on: what is in the box.
 
     fn git(&self, args: &[&str], input: &[u8]) -> Res<Vec<u8>> {
-        output(clean("git").current_dir(self.store()).args(args), input)
+        output(
+            clean(crate::git()).current_dir(self.store()).args(args),
+            input,
+        )
+    }
+
+    /// Put what one of this person's own names points at, and the new objects
+    /// that needs, straight into the box. Git would start eight programs to
+    /// move the same few files. False when Git has to do it after all.
+    pub fn put(&self, fresh: &Path, refs: &[(String, Option<String>)]) -> Res<bool> {
+        let packs = std::fs::read_dir(fresh.join("pack"));
+        if packs.is_ok_and(|mut packs| packs.next().is_some()) {
+            return Ok(false);
+        }
+        let into = self.store().join("objects");
+        for folder in std::fs::read_dir(fresh)? {
+            let folder = folder?;
+            // Objects are kept by the first two digits of their id.
+            if folder.file_name().len() != 2 {
+                continue;
+            }
+            let to = into.join(folder.file_name());
+            std::fs::create_dir_all(&to)?;
+            for file in std::fs::read_dir(folder.path())? {
+                let file = file?;
+                let there = to.join(file.file_name());
+                if there.exists() {
+                    continue;
+                }
+                // Copied under another name first, so half of one is never seen.
+                let part = tempfile::Builder::new()
+                    .prefix("tmp_obj_")
+                    .tempfile_in(&to)?;
+                std::fs::copy(file.path(), part.path())?;
+                part.persist(there)?;
+            }
+        }
+        let changes = refs.iter().fold(String::new(), |all, (name, id)| match id {
+            Some(id) => all + &format!("update {name} {id}\n"),
+            None => all + &format!("delete {name}\n"),
+        });
+        // Git refuses a name for something that is not there.
+        self.git(&["update-ref", "--stdin"], changes.as_bytes())?;
+        Ok(true)
+    }
+
+    /// What teammates share, by name without `refs/doom/`.
+    pub fn theirs(&self) -> Res<BTreeMap<String, String>> {
+        let mut refs = self.refs("refs/doom/")?;
+        let me = hex(&self.me()?.0);
+        refs.retain(|name, _| !name.starts_with("seal/") && !name.ends_with(&me));
+        Ok(refs)
     }
 
     /// What each name under `prefix` points at.
@@ -369,7 +428,7 @@ fn device(name: &str) -> Option<DeviceId> {
 }
 
 /// A program that works on the box, whatever was set around doominator.
-pub fn clean(program: &str) -> Command {
+pub fn clean(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     for name in NOT_OURS {
         command.env_remove(name);

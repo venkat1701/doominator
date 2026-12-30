@@ -8,6 +8,8 @@
 #   DOOM_VERSION   a version such as v0.1.0, instead of the latest
 #   DOOM_FROM      another address to download from
 #   DOOM_NO_PATH   set it to leave your shell's settings alone
+#
+# With a teammate's link it also asks to join their team:  | sh -s -- doom1-...
 set -eu
 
 REPO=https://github.com/venkat1701/doominator
@@ -81,10 +83,17 @@ add_to_path() {
 }
 
 main() {
+    link_to=${1:-}
+    case $link_to in
+        '') ;;
+        doom1-*[!0-9a-f]* | doom1-) fail "that link is not whole; copy all of it" ;;
+        doom1-*) ;;
+        *) fail "\"$link_to\" is not a teammate's link" ;;
+    esac
     case $(uname -s) in
         MINGW* | MSYS* | CYGWIN*)
             exec powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
-                "irm $REPO/releases/latest/download/install.ps1 | iex" ;;
+                "\$env:DOOM_JOIN='$link_to'; irm $REPO/releases/latest/download/install.ps1 | iex" ;;
     esac
     has tar || fail "install tar first"
     has gzip || fail "install gzip first"
@@ -146,8 +155,12 @@ main() {
     else
         say "Claude Code was not found. Once it is installed, run: doom setup"
     fi
-    say "Open a new terminal, start claude in a project, and type /doom."
+    if [ -n "$link_to" ]; then
+        "$doom" join "$link_to" ||
+            say "You are not in the team yet. In a copy of the project, run: $doom join $link_to"
+    fi
+    say "Start claude in a project and type /doom. If something seems off: doom doctor"
 }
 
 # On the last line, so a download that stops halfway does nothing.
-main
+main "$@"

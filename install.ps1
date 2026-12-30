@@ -7,15 +7,22 @@
 #   DOOM_VERSION   a version such as v0.1.0, instead of the latest
 #   DOOM_FROM      another address to download from
 #   DOOM_NO_PATH   set it to leave your PATH alone
+#   DOOM_JOIN      a teammate's link, to also ask to join their team
 
 function Install-Doominator {
     $ErrorActionPreference = 'Stop'
     # Its progress bar makes downloads many times slower in Windows PowerShell.
     $ProgressPreference = 'SilentlyContinue'
     $repo = 'https://github.com/venkat1701/doominator'
+    $join = $env:DOOM_JOIN
+    # Used once, not again by a later update in this window.
+    $env:DOOM_JOIN = $null
+    if ($join -and $join -notmatch '^doom1-[0-9a-f]+$') {
+        throw "doominator was not installed: '$join' is not a teammate's link"
+    }
 
     if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
-        sh -c "curl -fsSL $repo/releases/latest/download/install.sh | sh"
+        sh -c "curl -fsSL $repo/releases/latest/download/install.sh | sh -s -- $join"
         return
     }
     [Net.ServicePointManager]::SecurityProtocol =
@@ -92,7 +99,13 @@ function Install-Doominator {
     } else {
         Write-Host 'Claude Code was not found. Once it is installed, run: doom setup'
     }
-    Write-Host 'Start claude in a project, and type /doom.'
+    if ($join) {
+        & $doom join $join
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "You are not in the team yet. In a copy of the project, run: doom join $join"
+        }
+    }
+    Write-Host 'Start claude in a project and type /doom. If something seems off: doom doctor'
 }
 
 Install-Doominator

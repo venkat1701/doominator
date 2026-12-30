@@ -23,6 +23,8 @@ use tokio::time::{sleep, timeout};
 
 const ALPN: &[u8] = b"doominator/1";
 const TICK: Duration = Duration::from_millis(250);
+/// How many ticks pass before a full look when nothing was said to be new.
+const REST: u32 = 8;
 /// How long a question stays open when there is nothing new.
 const HOLD: Duration = Duration::from_secs(25);
 const DIAL: Duration = Duration::from_secs(20);
@@ -130,10 +132,26 @@ impl Node {
     async fn keep_up(self: Arc<Self>, stop: impl Fn() -> bool) -> Res<()> {
         let mut seen = None;
         let mut written = None;
+        let mut nudge = None;
+        let mut rested = REST;
         if self.folder.joining().is_some() {
             tokio::spawn(self.clone().ask_to_join());
         }
-        while self.folder.path().join("key").exists() && !stop() {
+        loop {
+            // Most of the time nothing happens, and then this one look at a
+            // file's time is all it does.
+            let last = self.folder.nudge_time();
+            rested += 1;
+            if last == nudge && rested < REST {
+                self.tell(&mut written);
+                sleep(TICK).await;
+                continue;
+            }
+            nudge = last;
+            rested = 0;
+            if !self.folder.path().join("key").exists() || stop() {
+                return Ok(());
+            }
             let mark = (
                 self.folder.nudged(),
                 self.folder.team().len(),
@@ -150,24 +168,27 @@ impl Node {
                         is_new
                     });
                     seen = Some(mark);
+                } else {
+                    rested = REST;
                 }
             }
             if self.folder.joining().is_none() {
                 self.follow_all();
             }
-            let status = {
-                let mut status = mine(&self.status);
-                status.online = self.endpoint.addr().relay_urls().next().is_some()
-                    || status.people.values().any(|one| one.online);
-                status.clone()
-            };
-            if written.as_ref() != Some(&status) {
-                write_status(self.folder.path(), &status);
-                written = Some(status);
-            }
+            mine(&self.status).online = self.endpoint.addr().relay_urls().next().is_some();
+            self.tell(&mut written);
             sleep(TICK).await;
         }
-        Ok(())
+    }
+
+    /// Write down how things are, when that changed.
+    fn tell(&self, written: &mut Option<Status>) {
+        let mut status = mine(&self.status);
+        status.online |= status.people.values().any(|one| one.online);
+        if written.as_ref() != Some(&*status) {
+            write_status(self.folder.path(), &status);
+            *written = Some(status.clone());
+        }
     }
 
     fn follow_all(self: &Arc<Self>) {
@@ -262,7 +283,7 @@ impl Node {
         let program = std::env::current_exe()?.display().to_string();
         // How a helper's name is written in a Git address.
         let program = program.replace('%', "%%").replace(' ', "% ");
-        let mut git: tokio::process::Command = clean("git").into();
+        let mut git: tokio::process::Command = clean(crate::git()).into();
         let mut git = git
             .current_dir(self.folder.store())
             .args(["-c", "protocol.ext.allow=always", "fetch", "--quiet"])
@@ -487,7 +508,7 @@ impl Node {
 
     /// Let a teammate's git read the box: what is shared, and nothing else.
     async fn hand_over(&self, mut to: SendStream, mut from: RecvStream) -> Res<()> {
-        let mut git: tokio::process::Command = clean("git").into();
+        let mut git: tokio::process::Command = clean(crate::git()).into();
         // Without the newer protocol, git gives out only what it has offered.
         for only in [
             "uploadpack.hideRefs=refs",

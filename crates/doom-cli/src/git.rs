@@ -104,7 +104,7 @@ impl Repo {
     }
 
     pub fn at(dir: &Path) -> Result<Self, Error> {
-        let out = Command::new("git")
+        let out = Command::new(doom_p2p::git())
             .current_dir(dir)
             .args(["rev-parse", "--git-path"])
             .args(["objects", "--absolute-git-dir", "--show-toplevel"])
@@ -135,7 +135,11 @@ impl Repo {
     /// one of the main copy, unless they have their own from before; then the
     /// worktree this runs in is returned too.
     pub fn joined() -> Result<(Self, Option<PathBuf>), Error> {
-        let here = Self::open()?;
+        Self::joined_at(Path::new("."))
+    }
+
+    pub fn joined_at(dir: &Path) -> Result<(Self, Option<PathBuf>), Error> {
+        let here = Self::at(dir)?;
         if here.private_dir().join("key").exists() {
             return Ok((here, None));
         }
@@ -622,6 +626,15 @@ impl Repo {
 
     /// Put commits (or nothing, to remove) at doominator's refs on the remote.
     pub fn share(&self, refs: &[(String, Option<String>)]) -> Result<(), Error> {
+        // While Git runs a hook, new objects may be in a place of their own.
+        let is_plain = std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES").is_none();
+        if let Some(folder) = doom_p2p::Folder::at(&self.private_dir()).filter(|_| is_plain) {
+            let fresh = self.scratch.path().join("objects");
+            // Whatever is wrong, Git's own way still works or says why not.
+            if folder.put(&fresh, refs).is_ok_and(|done| done) {
+                return Ok(());
+            }
+        }
         let remote = self.remote()?;
         // Skips the person's own push hooks, which may run a whole test suite.
         let mut push = self.git();
@@ -632,10 +645,27 @@ impl Repo {
         checked(silent(&mut push).output()?).map(|_| ())
     }
 
+    /// Whether what teammates share is all here already.
+    fn has_all(&self, folder: &doom_p2p::Folder) -> Result<bool, Error> {
+        let format = "--format=%(refname:lstrip=2) %(objectname)";
+        let me = folder.me().map_err(crate::direct::refused)?;
+        let me = doom_p2p::hex(&me.0);
+        let here = self.run(&["for-each-ref", format, "refs/doom-team"])?;
+        let here = here.lines().filter_map(|line| line.split_once(' '));
+        let here: BTreeMap<_, _> = here.filter(|(name, _)| !name.ends_with(&me)).collect();
+        let theirs = folder.theirs().map_err(crate::direct::refused)?;
+        let theirs: BTreeMap<_, _> = theirs.iter().map(|(a, b)| (&**a, &**b)).collect();
+        Ok(here == theirs)
+    }
+
     pub fn fetch_team(&self) -> Result<(), Error> {
+        let direct = doom_p2p::Folder::at(&self.private_dir());
+        if direct.is_some_and(|folder| self.has_all(&folder).is_ok_and(|all| all)) {
+            return Ok(());
+        }
         let remote = self.remote()?;
         // Objects must outlive this run, so this one uses the real repository.
-        let mut fetch = Command::new("git");
+        let mut fetch = Command::new(doom_p2p::git());
         fetch
             .current_dir(&self.root)
             .args(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"])
@@ -700,7 +730,7 @@ impl Repo {
     }
 
     fn git(&self) -> Command {
-        let mut git = Command::new("git");
+        let mut git = Command::new(doom_p2p::git());
         let mut others = OsString::from(&self.objects);
         if let Some(more) = std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES") {
             others.push(crate::system::LIST);

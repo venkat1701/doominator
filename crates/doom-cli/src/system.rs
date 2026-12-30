@@ -60,6 +60,14 @@ pub fn stamp(about: &Metadata) -> String {
 
 /// Claude Code, also where its installer puts it before a new terminal knows.
 pub fn claude() -> Command {
+    Command::new(find_claude().unwrap_or_else(|| "claude".into()))
+}
+
+pub fn has_claude() -> bool {
+    find_claude().is_some()
+}
+
+fn find_claude() -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
         &["claude.exe", "claude.cmd"]
     } else {
@@ -67,11 +75,10 @@ pub fn claude() -> Command {
     };
     let listed = std::env::var_os("PATH").unwrap_or_default();
     let own = home().map(|home| home.join(".local/bin"));
-    let found = std::env::split_paths(&listed)
+    std::env::split_paths(&listed)
         .chain(own)
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|path| path.is_file());
-    Command::new(found.unwrap_or_else(|| "claude".into()))
+        .find(|path| path.is_file())
 }
 
 /// Show a page in the person's browser. The address is printed too, so this

@@ -41,8 +41,9 @@ program is `doom.exe` in the same folder.
 claude plugin list
 ```
 
-The list should have `doom@doominator`, enabled. If it doesn't, run
-`~/.doominator/app/plugin/bin/doom setup` and check again.
+The list should have `doom@doominator`, enabled. If it doesn't, or anything else
+seems off, run `~/.doominator/app/plugin/bin/doom doctor`. It checks everything,
+adds the plugin if it is missing, and says what else to do.
 
 ## 4. Ask about joining the team
 
@@ -56,7 +57,8 @@ Joining lets the agents work things out with each other, but it shares more.
 > goes straight to their computers, encrypted, and not to GitHub.
 
 If they agree, ask whether a teammate sent them a link that starts with `doom1-`,
-and which name teammates should see. With a link, run this in the project's folder:
+and which name teammates should see. With a link, run this in the project's folder. Elsewhere,
+it finds the project among the folders where they have used Claude Code:
 
 ```sh
 ~/.doominator/app/plugin/bin/doom join LINK --name "NAME"
@@ -76,7 +78,8 @@ To stop sharing later: `doom leave`.
 
 ## 5. Tell the person what to do next
 
-- Sessions that are already open don't have the plugin. Start a new one with
-  `claude` in the project, then type `/doom`.
+- In Claude Code windows that are already open, they type `/reload-plugins`. New
+  ones have the plugin. Then type `/doom`.
 - `doom ui`, in a new terminal, opens a page with all their agents.
-- Each teammate needs to install doominator, then join with the link.
+- `doom invite` also prints one line that installs doominator for a teammate and
+  asks to join.

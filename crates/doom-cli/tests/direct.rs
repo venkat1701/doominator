@@ -135,7 +135,7 @@ fn two_people_settle_a_clash_with_no_remote_between_them() {
     assert_eq!(asked["direct"]["asking"][0]["code"], code);
     assert!(people(&asked).is_empty() && people(&sync(&arjun)).is_empty());
     let kept = git(&maya, &["for-each-ref", "refs/doom-team/work"]);
-    assert_eq!(kept.lines().count(), 1, "{kept}");
+    assert_eq!(kept, "");
     refused(&maya, &["approve", "Someone"]);
     doom(&maya, &["approve", code]);
 
@@ -235,6 +235,67 @@ fn a_wrong_link_or_another_project_gets_nowhere() {
     // Changing your mind about someone who asked.
     doom(&maya, &["remove", "Arjun"]);
     assert!(refused(&maya, &["approve", "Arjun"]).contains("nobody"));
+}
+
+/// The commands a new teammate runs, from a folder that has nothing to do with
+/// the project, as someone who has used Claude Code in these folders.
+#[test]
+fn a_link_finds_the_project_it_is_for() {
+    let place = Place::new();
+    let (maya, link) = place.host("Maya");
+    let arjun = place.copy("Arjun");
+    let other = place.all.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    git(&other, &["init", "-q", "-b", "main"]);
+    git(&other, &["commit", "-qm", "else", "--allow-empty"]);
+    let home = place.all.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let used = |folders: &[&Path]| {
+        let about = |dir: &&Path| {
+            let about = serde_json::json!({ "hasTrustDialogAccepted": true });
+            (dir.to_str().unwrap().to_owned(), about)
+        };
+        let known: serde_json::Map<_, _> = folders.iter().map(about).collect();
+        let known = serde_json::json!({ "projects": known }).to_string();
+        std::fs::write(home.join(".claude.json"), known).unwrap();
+    };
+    let join = |dir: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_doom"))
+            .args(["join", &link, "--name", "Arjun"])
+            .current_dir(dir)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .output()
+            .unwrap();
+        String::from_utf8([out.stdout, out.stderr].concat()).unwrap()
+    };
+    used(&[&other]);
+    assert!(join(&home).contains("Clone the project"));
+    assert!(join(&other).contains("different project than this folder"));
+    let second = place.copy("second");
+    used(&[&other, &arjun, &second]);
+    let said = join(&home);
+    assert!(said.contains("more than one copy"), "{said}");
+    assert!(!arjun.join(".git/doom").exists() && !second.join(".git/doom").exists());
+    used(&[&other, &arjun]);
+    let said = join(&home);
+    assert!(
+        said.contains("The project is in") && said.contains("Arjun"),
+        "{said}"
+    );
+    assert!(!other.join(".git/doom").exists());
+
+    let said = doom(&maya, &["approve"]);
+    assert!(said.contains("Arjun asks to join"), "{said}");
+    doom(&maya, &["approve", "Arjun"]);
+    until(&maya, "Arjun", |found| people(found) == ["Arjun"]);
+    assert!(doom(&maya, &["approve"]).contains("Nobody is asking"));
+    // What one person has not changed is not fetched again, and what they have is.
+    write(&arjun, &CODE.replace("sum(items)", "sum(items) + 1"));
+    until(&maya, "his change", |found| {
+        sync(&arjun);
+        found["people"][0]["touching"][0]["path"] == "shop.py"
+    });
 }
 
 /// Both agents were opened in the main copy and work in worktrees beside it.

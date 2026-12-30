@@ -4,6 +4,7 @@ mod branches;
 mod cache;
 mod compare;
 mod direct;
+mod doctor;
 mod doing;
 mod git;
 mod launch;
@@ -59,7 +60,11 @@ enum Task {
         relay: Option<String>,
     },
     /// Let in someone who used your link, by name or code.
-    Approve { who: String },
+    ///
+    /// On its own it shows who is asking.
+    Approve { who: Option<String> },
+    /// Check that everything works, and say what to do about what doesn't.
+    Doctor,
     /// Take someone out of the team, by name or code.
     Remove { who: String },
     /// Connect this project to your team, with the link a teammate sent you.
@@ -281,7 +286,8 @@ fn run(task: Task) -> Result<ExitCode, Error> {
         Task::Decline { id } => done(own::decide(&id, false)?),
         Task::Forget { id } => done(own::forget(&id)?),
         Task::Invite { name, relay } => done(direct::invite(name, relay.as_deref())?),
-        Task::Approve { who } => done(direct::approve(&who)?),
+        Task::Approve { who } => done(direct::approve(who.as_deref())?),
+        Task::Doctor => done(doctor::check()?),
         Task::Remove { who } => done(direct::remove(&who)?),
         Task::Join {
             link: Some(link),
