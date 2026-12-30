@@ -232,7 +232,12 @@ fn a_wrong_link_or_another_project_gets_nowhere() {
     assert!(!stranger.join(".git/doom").exists() && !other.join(".git/doom").exists());
     assert_eq!(sync(&maya)["direct"]["asking"], serde_json::json!([]));
     doom(&other, &["join", &link, "--name", "Arjun"]);
-    // Changing your mind about someone who asked.
+    // Trying again at once: the link of the try before must not answer for it.
+    for _ in 0..4 {
+        doom(&other, &["leave"]);
+        refused(&other, &["join", &wrong, "--name", "Again"]);
+        doom(&other, &["join", &link, "--name", "Again"]);
+    }
     doom(&maya, &["remove", "Arjun"]);
     assert!(refused(&maya, &["approve", "Arjun"]).contains("nobody"));
 }

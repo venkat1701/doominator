@@ -132,24 +132,26 @@ impl Node {
     async fn keep_up(self: Arc<Self>, stop: impl Fn() -> bool) -> Res<()> {
         let mut seen = None;
         let mut written = None;
-        let mut nudge = None;
+        let mut times = None;
         let mut rested = REST;
         if self.folder.joining().is_some() {
             tokio::spawn(self.clone().ask_to_join());
         }
         loop {
-            // Most of the time nothing happens, and then this one look at a
-            // file's time is all it does.
-            let last = self.folder.nudge_time();
+            // Most of the time nothing happens, and then a look at the times of
+            // two files is all it does.
+            let last = Some(self.folder.times());
             rested += 1;
-            if last == nudge && rested < REST {
+            if last == times && rested < REST {
                 self.tell(&mut written);
                 sleep(TICK).await;
                 continue;
             }
-            nudge = last;
+            times = last;
             rested = 0;
-            if !self.folder.path().join("key").exists() || stop() {
+            // Someone who leaves and joins again at once has a new key and a
+            // new link. This one must not write there.
+            if !self.folder.me().is_ok_and(|me| me == self.me) || stop() {
                 return Ok(());
             }
             let mark = (

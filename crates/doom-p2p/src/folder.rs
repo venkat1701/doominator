@@ -105,8 +105,9 @@ impl Folder {
         std::fs::read(self.0.join("changed")).ok()
     }
 
-    pub fn nudge_time(&self) -> Option<SystemTime> {
-        self.0.join("changed").metadata().ok()?.modified().ok()
+    /// Different after a nudge, and when this folder is erased or made again.
+    pub fn times(&self) -> [Option<SystemTime>; 2] {
+        ["changed", "key"].map(|name| self.0.join(name).metadata().ok()?.modified().ok())
     }
 
     /// A file that changes each time a teammate's work arrives, and what it
