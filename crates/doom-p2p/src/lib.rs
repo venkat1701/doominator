@@ -4,13 +4,15 @@ mod background;
 mod folder;
 mod invite;
 mod node;
+mod program;
 mod seal;
 mod wire;
 
 pub use background::{erase, pipe, serve};
 pub use folder::{Asking, Folder};
-pub use invite::Invite;
+pub use invite::{Invite, Mark};
 pub use node::{Contact, Join, Status, run};
+pub use program::git;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Res<T> = Result<T, Error>;

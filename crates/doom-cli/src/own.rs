@@ -160,7 +160,7 @@ pub fn connect(address: &str, name: Option<String>) -> Result<String, Error> {
         address.to_owned()
     };
     let git = |args: &[&str]| -> Result<(), Error> {
-        let out = Command::new("git").args(args).output()?;
+        let out = Command::new(doom_p2p::git()).args(args).output()?;
         if out.status.success() {
             return Ok(());
         }

@@ -70,7 +70,7 @@ pub fn run() -> Result<String, Error> {
     }
     let version = found.unwrap_or_else(|| "the newest version".into());
     Ok(format!(
-        "Updated doominator from {HERE} to {version}. Restart open Claude Code windows to use it: claude --continue\n"
+        "Updated doominator from {HERE} to {version}. In each open Claude Code window, type /reload-plugins to use it.\n"
     ))
 }
 

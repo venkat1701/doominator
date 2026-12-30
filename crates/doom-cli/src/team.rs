@@ -333,6 +333,12 @@ pub fn decide(mut space: Space, id: &str, agree: bool) -> Result<String, Error> 
     .into())
 }
 
+/// The same in every copy of a project.
+pub fn space_of(repo: &Repo) -> Result<[u8; 32], Error> {
+    let first = repo.first_commits()?;
+    Ok(blake3::derive_key(SPACE_CONTEXT, first.as_bytes()))
+}
+
 /// What everyone who has ever connected calls themselves.
 pub fn names(repo: Repo) -> Result<BTreeMap<DeviceId, String>, Error> {
     let mut space = Space::open(repo)?;
@@ -617,7 +623,7 @@ impl Space {
         let space = match known.as_deref().and_then(unhex) {
             Some(space) => space,
             None => {
-                let space = blake3::derive_key(SPACE_CONTEXT, repo.first_commits()?.as_bytes());
+                let space = space_of(&repo)?;
                 save_for_good(&dir.join("space"), hex(&space).as_bytes())?;
                 space
             }

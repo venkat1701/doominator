@@ -48,7 +48,7 @@ impl Folder {
 #[cfg(unix)]
 fn spawn(program: &Path, dir: &Path) -> Res<()> {
     use std::os::unix::process::CommandExt;
-    clean(&program.display().to_string())
+    clean(program)
         .arg("link")
         .arg(dir)
         // Closing the terminal must not end it.

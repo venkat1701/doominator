@@ -4,6 +4,7 @@ mod branches;
 mod cache;
 mod compare;
 mod direct;
+mod doctor;
 mod doing;
 mod git;
 mod launch;
@@ -49,7 +50,7 @@ enum Task {
     /// them is encrypted. Nothing is put on GitHub or in any remote. Nobody
     /// gets in with the link until you approve them.
     Invite {
-        /// The name teammates see. Your Git name if left out.
+        /// The name teammates see. Your Git name if left out, or your computer's.
         #[arg(long)]
         name: Option<String>,
         /// Your team's own relay, for when two computers can't reach each
@@ -59,7 +60,11 @@ enum Task {
         relay: Option<String>,
     },
     /// Let in someone who used your link, by name or code.
-    Approve { who: String },
+    ///
+    /// On its own it shows who is asking.
+    Approve { who: Option<String> },
+    /// Check that everything works, and say what to do about what doesn't.
+    Doctor,
     /// Take someone out of the team, by name or code.
     Remove { who: String },
     /// Connect this project to your team, with the link a teammate sent you.
@@ -76,7 +81,7 @@ enum Task {
         /// the remote can then see all of this.
         #[arg(long, conflicts_with = "link")]
         through_git: bool,
-        /// The name teammates see. Your Git name if left out.
+        /// The name teammates see. Your Git name if left out, or your computer's.
         #[arg(long)]
         name: Option<String>,
     },
@@ -119,7 +124,7 @@ enum Task {
     /// visible to anyone who can read it. No code is put there.
     Connect {
         address: String,
-        /// The name teammates see. Your Git name if left out.
+        /// The name teammates see. Your Git name if left out, or your computer's.
         #[arg(long)]
         name: Option<String>,
     },
@@ -281,7 +286,8 @@ fn run(task: Task) -> Result<ExitCode, Error> {
         Task::Decline { id } => done(own::decide(&id, false)?),
         Task::Forget { id } => done(own::forget(&id)?),
         Task::Invite { name, relay } => done(direct::invite(name, relay.as_deref())?),
-        Task::Approve { who } => done(direct::approve(&who)?),
+        Task::Approve { who } => done(direct::approve(who.as_deref())?),
+        Task::Doctor => done(doctor::check()?),
         Task::Remove { who } => done(direct::remove(&who)?),
         Task::Join {
             link: Some(link),

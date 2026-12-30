@@ -50,7 +50,7 @@ irm https://github.com/venkat1701/doominator/releases/latest/download/install.ps
 You need Claude Code and Git 2.29 or newer. The installer adds the plugin to
 Claude Code and puts `doom` on your PATH, without root or administrator rights.
 
-To update, type `/doom update` in Claude Code, then restart it. doominator asks
+To update, type `/doom update` in Claude Code, then `/reload-plugins`. doominator asks
 GitHub twice a day whether there is a newer version and tells you; it never
 installs one by itself. To stop it asking, set `DOOM_NO_UPDATE_CHECK=1`.
 
@@ -59,6 +59,9 @@ Or let your agent do it. Paste this into Claude Code:
 ```
 Read https://raw.githubusercontent.com/venkat1701/doominator/main/SETUP.md and set up doominator for me.
 ```
+
+If something seems off, `doom doctor` checks the setup and the connection to
+each teammate, and says what to do.
 
 To remove it, run `doom setup --remove` and delete `~/.doominator/app`.
 
@@ -89,8 +92,14 @@ connect your computers. One person types this in the project:
 /doom invite
 ```
 
-It prints a line to send to teammates, such as `/doom join doom1-8f2c...`. They
-type it in their own copy of the project, and you let each of them in:
+It prints a line to send to teammates. For someone who doesn't have doominator
+yet, that one line installs it, finds their copy of the project and asks to join:
+
+```sh
+curl -fsSL https://github.com/venkat1701/doominator/releases/latest/download/install.sh | sh -s -- doom1-8f2c...
+```
+
+It looks only in folders where they have used Claude Code. You let each person in:
 
 ```
 /doom approve Arjun
@@ -105,6 +114,7 @@ Some other commands:
 /doom remember Amounts are in cents       propose a team decision
 /doom remove Arjun                        take someone out of the team
 /doom leave                               stop sharing
+/doom doctor                              check that everything works
 ```
 
 The [plugin README](plugin/README.md) has the full list.
