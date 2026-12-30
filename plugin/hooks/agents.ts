@@ -3,10 +3,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 
-import type { Memo, Spent, Team } from '../types'
+import type { Memo, Person, Spent, Team } from '../types'
 
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
   shape: 'team-4',
+})
+
+const people = atom({ plugin: 'doom', key: 'people' } as const, [] as Person[], {
+  shape: 'people-1',
 })
 
 const own = atom({ plugin: 'doom', key: 'own' } as const, [] as Memo[], {
@@ -297,6 +301,10 @@ async function report($: EngineInterface) {
     items: items(await $.session.messages()),
     me: now?.me ?? null,
     people: now?.people ?? null,
+    // Clashes with branches of people who are not connected.
+    branches: (await read($, people))
+      .filter(one => one.state === 'clash' && !one.isConnected)
+      .map(({ branch, who, lines }) => ({ branch, who, lines: lines.slice(0, 100) })),
     direct: now?.direct ?? null,
     root: now?.root ?? null,
     device: now?.device ?? null,

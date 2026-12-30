@@ -95,6 +95,8 @@ declare module 'claude-code' {
       hidden: string
       picked: string
       view: 'people' | 'map'
+      /** The file whose clashes are unfolded in the panel. */
+      unfolded: string
     }
   }
 }

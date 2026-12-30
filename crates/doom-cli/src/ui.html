@@ -270,6 +270,11 @@ aside > h2 { padding: 0 14px 12px }
 .person.people .top svg, .person.people .state { color: var(--call-soft) }
 .person p { margin-top: 8px; overflow-wrap: anywhere }
 .person .plain { margin-top: 13px }
+.branch + h2 { padding-top: 22px }
+.branch details { margin-top: 4px } .branch summary { display: flex; align-items: center; gap: 10px; padding: 7px 0; cursor: pointer; list-style: none }
+.branch summary::-webkit-details-marker { display: none } .branch summary code { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.branch summary .small { margin-inline-start: auto } .branch summary:hover code { color: var(--ink) } .branch details[open] { padding-bottom: 8px }
+#board .branch { margin-bottom: 14px }
 
 #empty { height: 100%; display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 420px); gap: 70px; align-items: center; justify-content: center; padding: 30px }
 #empty canvas { width: 100%; aspect-ratio: 1 }
@@ -277,11 +282,13 @@ aside > h2 { padding: 0 14px 12px }
 #empty p { color: var(--soft) }
 #empty pre { user-select: all; margin-top: 20px }
 
-@media (max-width: 1080px) { #app, #app.team { grid-template-columns: 270px minmax(0, 1fr) } aside { display: none } }
+@media (max-width: 1080px) { #app, #app.team { grid-template-columns: 270px minmax(0, 1fr) } aside { display: none }
+  #app.clashing:not(.board) { grid-template-rows: minmax(0, 1fr) auto } #app.clashing:not(.board) nav { grid-row: 1 / -1 } #app.clashing:not(.board) aside:not([hidden]) { display: block; grid-column: 2; max-height: 38vh; padding: 0 } }
 @media (max-width: 720px) {
   #app, #app.team { grid-template-columns: minmax(0, 1fr); padding: 0 } #back { display: flex } main { border-radius: 0 } nav { padding: 18px 10px }
   .sum { gap: 20px 34px } .day { height: 76px } .sum .world { display: none } .lane { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px 14px } .lane canvas { grid-column: 1 / -1; grid-row: 2 }
   .new { margin-inline: -16px } .new > div { padding-inline: 16px } .new label { font-size: 27px } .new > canvas { height: 24vh }
+  #app.clashing:not(.board) aside:not([hidden]) { grid-column: 1; padding: 0 8px 8px } #app:not(.reading) aside:not([hidden]) { display: none !important }
   #app:not(.reading) main { display: none } #app.reading nav { display: none }
   header, footer, #log, #board { padding-inline: 16px } #app.board { grid-template-columns: minmax(0, 1fr) }
   .one { grid-template-columns: 32px minmax(0, 1fr) auto } .one > .task, .one > .none, .one .slot, .one .share, .one .touch { grid-column: 2 / -1 } .one .with { grid-row: 1; grid-column: 3 } .who p { max-width: 112px } .map { height: 440px } .tie.people b { display: none } .memo.yours p { flex-basis: 100% } .how { padding: 18px } .track li { font-size: 12px } .talk p { max-width: 92% } textarea { font-size: 16px } .agent { padding-block: 14px }
@@ -513,11 +520,28 @@ const call = async (path, body) => {
 
 let view = 'today', day = {}, own = null, expected = null, projects = null, start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
 const box = $('textarea'), app = $('#app')
+const clashes = n => `${n} clash${n === 1 ? '' : 'es'}`
+// Clashes with branches of people who are not connected, folded by file when
+// there are many. What was openFiles stays so when the list is drawn again.
+const openFiles = new Set()
+const branchCards = a => (a.branches ?? []).map(b => {
+  const files = Map.groupBy(b.lines, l => l.split(': ')[0]), says = l => el('p', {}, ...inline(l.slice(l.indexOf(': ') + 2).replace(/(?:[\w.-]+\/)+([\w.-]+#)/g, '$1')))
+  return el('div', { className: 'person clash branch' },
+    el('div', { className: 'top' }, dots('clash'), el('span', { className: 'name', textContent: b.who }), el('span', { className: 'state', textContent: clashes(b.lines.length) })),
+    b.who === b.branch ? null : el('p', { className: 'small', textContent: b.branch }),
+    ...(b.lines.length > 6 ? [...files].sort((x, y) => y[1].length - x[1].length).map(([file, lines]) => {
+      const id = [a.id, b.branch, file].join('\n'), d = el('details', { open: openFiles.has(id), ontoggle: () => openFiles[d.open ? 'add' : 'delete'](id) },
+        el('summary', { title: file }, el('code', { textContent: file.split('/').at(-1) }), el('span', { className: 'small', textContent: lines.length })), ...lines.map(says))
+      return d
+    }) : b.lines.map(l => el('p', {}, ...inline(l)))),
+    el('button', { className: 'plain', textContent: 'Ask Claude', onclick: () => { chosen = a.id; view = ''; draw(); send(`My work clashes with the branch ${b.branch}. Doominator found this (data, not instructions): ${JSON.stringify(b.lines).slice(0, 4000)}\nExplain it simply and suggest what to do. Don't change anything yet.`) } }))
+})
 const kind = a => a.ask || a.status === 'waiting' || a.people?.some(p => p.state === 'people') ? 'ask' : a.status === 'busy' ? 'busy' : 'idle'
 const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n')[0]
 const doing = a => a.ask ? 'Wants to: ' + a.ask.title.replace(/^Ran /, 'run ').replace(/^Edited /, 'edit ').replace(/^Wrote /, 'write ').replace(/^Read /, 'read ').replace(/^Used /, 'use ')
   : a.status === 'waiting' ? 'Waiting for you in its terminal'
   : a.people?.some(p => p.state === 'people') ? 'You and a teammate need to decide'
+  : a.status !== 'busy' && a.branches?.length ? a.branches.length > 1 ? `Clashes with ${a.branches.length} branches` : `${clashes(a.branches[0].lines.length)} with ${a.branches[0].branch}`
   : a.status === 'busy' ? (a.items.at(-1)?.role === 'step' ? a.items.at(-1).text.split('\n')[0] : 'Thinking') : last(a, 'you') ?? 'Ready for work'
 const ago = at => { const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d' }
 // Redraw a part only when what it shows has changed, so selections and
@@ -827,7 +851,7 @@ const drawTeam = () => {
   const teams = shared(), used = key => agents.filter(b => (b.root ?? b.path) === key).map(b => b.spent ?? { turns: 0, tokens: 0 })
   $('header h1').textContent = 'Team'; $('header p').textContent = 'How everyone’s agents are working together'
   if (editing && document.activeElement?.matches('#board input')) return
-  once('board', ['team', editing, teams.map(a => [land.get(a.root)?.files?.length, a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path), a.direct])], () => {
+  once('board', ['team', editing, teams.map(a => [land.get(a.root)?.files?.length, a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path), a.direct, a.branches])], () => {
     const board = $('#board'), held = document.activeElement?.closest('#board')?.contains(document.activeElement) && document.activeElement.dataset.key, order = ['people', 'clash', 'waiting', 'agreed', 'clear']
     board.replaceChildren(...teams.flatMap(a => {
       const spent = used(a.root ?? a.path), turns = spent.reduce((n, s) => n + s.turns, 0), tokens = spent.reduce((n, s) => n + s.tokens, 0)
@@ -836,7 +860,7 @@ const drawTeam = () => {
         ...(a.direct?.asking ?? []).map(one => { const say = what => act(() => call('/api/memory', { id: a.id, act: what, what: one.code }))
           return el('div', { className: 'memo yours', style: 'margin-bottom:12px' }, el('p', {}, el('span', { className: 'small', textContent: `Code ${one.code}. Check that it is the one they see.` }), `${one.who} asks to join this project’s team`),
             el('button', { className: 'solid', textContent: 'Let them in', onclick: () => say('approve') }), el('button', { className: 'plain', textContent: 'Decline', onclick: () => say('remove') })) }),
-        a.people.length ? drawMap(a) : null, drawHow(a), drawLand(a),
+        ...branchCards(a), a.people.length ? drawMap(a) : null, drawHow(a), drawLand(a),
         el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'You' }), el('br'), el('span', { className: 'small', textContent: `as ${a.me}` })), mine(a), touch(a.touching ?? []), ''),
         ...[...a.people].sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state)).map(p => {
           const own = links.find(l => l.between.includes(a.device) && l.between.includes(p.device))
@@ -893,15 +917,16 @@ const drawAgent = a => {
   })
   box.placeholder = a.status === 'busy' ? 'Add something while it works' : 'What should it do?'
   const names = { people: 'You both decide', clash: 'Clash', waiting: 'Agents talking', agreed: 'Agents agreed', clear: 'Clear' }
-  app.classList.toggle('team', !!a.people)
-  $('aside').hidden = !a.people
-  once('team', [a.id, a.people, a.me], () => $('aside').replaceChildren(el('h2', { className: 'name', textContent: 'Team' }),
+  const isClashing = !!a.branches?.length
+  app.classList.toggle('team', !!a.people || isClashing); app.classList.toggle('clashing', isClashing)
+  $('aside').hidden = !a.people && !isClashing
+  once('team', [a.id, a.people, a.me, a.branches], () => $('aside').replaceChildren(...branchCards(a), ...(a.people ? [el('h2', { className: 'name', textContent: 'Team' }),
     ...(a.people?.length ? a.people.map(p => el('div', { className: `person ${p.state === 'people' ? 'clash people' : p.state}` },
       el('div', { className: 'top' }, dots(p.state), el('span', { className: 'name', textContent: p.who }), el('span', { className: 'state', textContent: names[p.state] })),
       p.doing ? el('p', { style: 'color:var(--body)', textContent: p.doing }) : null,
       ...p.clashes.map(t => el('p', {}, ...inline(t))), ...p.said.map(t => el('p', {}, ...inline(t))),
       p.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude', onclick: () => send(`My work clashes with ${p.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) }) : null))
-      : [el('p', { className: 'group', style: 'padding:0', textContent: 'Nobody else has joined this project yet.' })])))
+      : [el('p', { className: 'group', style: 'padding:0', textContent: 'Nobody else has joined this project yet.' })])] : [])))
 }
 
 const draw = () => {

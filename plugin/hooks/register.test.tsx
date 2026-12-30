@@ -8,6 +8,7 @@ const BAND = {
   props: { hasSurvey: false },
 } as const
 const PANEL_OPENS: string[] = []
+const OPENED: object[] = []
 // What `doom memory --json` answers.
 const OWN: object[] = []
 const PANEL = {
@@ -36,9 +37,13 @@ const machine = (
   team?: { now: unknown },
   fits: { skills: object[]; notes: string[] } = { skills: [], notes: [] },
   isProject = true,
+  evidence = ['auth.ts: you both change `signIn`'],
 ) => {
   const ran: string[][] = []
-  on('ui.open', () => ({ value: { isPlaced: asked === PANEL_OPENS } }))
+  on('ui.open', (_: any, e: any) => {
+    OPENED.push(e)
+    return { value: { isPlaced: asked === PANEL_OPENS } }
+  })
   on('command.register', () => ({ value: { command: 'doom' } }))
   on('tool.register', () => ({ value: { tool: 'mcp__doom__say' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
@@ -81,7 +86,7 @@ const machine = (
           refs.map(line => {
             const [at, branch = '', , who] = line.split('\t')
             const isClash = clashing.includes(branch)
-            const lines = isClash ? ['auth.ts: you both change `signIn`'] : []
+            const lines = isClash ? evidence : []
             const text = isClash ? `Clashes with ${branch}:\n  ${lines[0]}` : ''
             return { at: Number(at), branch, who, state: isClash ? 'clash' : 'clear', lines, text }
           }),
@@ -257,6 +262,54 @@ test('the map shows who else is in the same file', async ($, on) => {
 test('/doom prints nothing extra once the panel is up', async ($, on) => {
   machine(on, TWO, ['origin/arjun'], PANEL_OPENS)
   expect((await doom($)).text).toBe('1 clash. The doom panel has the details.')
+})
+
+const MANY = [
+  ...[1, 2, 3, 4].map(n => `src/page/FileHandle.java: they changed \`force${n}\`, and your src/page/LongTable.java#use${n} now uses it`),
+  ...[1, 2, 3].map(n => `src/log/Wal.java: you both change \`write${n}\``),
+  'server/pom.xml: Git cannot merge your edits',
+  'pom.xml: Git cannot merge your edits',
+]
+
+test('many clashes fold by file, and open with the keyboard', async ($, on) => {
+  machine(on, [`${NOW}\torigin/main\t\tKrish`], ['origin/main'], [], undefined, undefined, true, MANY)
+  await doom($)
+  const ui = await $.ui.mount({ ...PANEL, surface: 'terminal' } as any)
+  const buttons = await ui.findAll({ type: 'Button' } as any)
+  const files = buttons.filter((one: any) => String(one.key).startsWith('file:'))
+  expect(files.map((one: any) => one.props.label)).toEqual([
+    '> FileHandle.java, 4',
+    '> Wal.java, 3',
+    '> server/pom.xml, 1',
+    '> pom.xml, 1',
+  ])
+  expect(files[0].props.autoFocus).toBe(true)
+  await ui.press({ key: 'file:src/page/FileHandle.java' } as any)
+  expect(await ui.find({ type: 'Text', text: /your LongTable.java#use1 now uses it/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /write1/ })).toBe(undefined)
+  await ui.press({ key: 'file:src/log/Wal.java' } as any)
+  expect(await ui.find({ type: 'Text', text: /write1/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /LongTable/ })).toBe(undefined)
+  await ui.press({ key: 'file:src/log/Wal.java' } as any)
+  expect(await ui.find({ type: 'Text', text: /write1/ })).toBe(undefined)
+  await ui.unmount()
+})
+
+test('/doom hands the panel the keyboard', async ($, on) => {
+  machine(on, TWO, ['origin/arjun'], PANEL_OPENS)
+  await doom($)
+  expect(OPENED.at(-1)).toMatchObject({ focus: true, closeOnEscape: true })
+})
+
+test('the page hears about clashes with branches', async ($, on) => {
+  machine(on, TWO, ['origin/arjun'])
+  const got = page(on, {})
+  await start($)
+  const last = () => got.filter(({ path }) => path === '/report').at(-1)?.body
+  await settled(() => last()?.branches?.length > 0)
+  expect(last().branches).toEqual([
+    { branch: 'origin/arjun', who: 'Arjun Rao', lines: ['auth.ts: you both change `signIn`'] },
+  ])
 })
 
 test('two branches by one person can be told apart', async ($, on) => {

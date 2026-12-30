@@ -4,6 +4,7 @@ use crate::cache::{Cache, Key};
 use crate::compare::{Comparison, Snapshot};
 use crate::describe;
 use crate::git::{Error, Ref, Repo};
+use crate::team::MAIN;
 use serde::Serialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -72,7 +73,13 @@ pub fn check() -> Result<String, Error> {
             let who: String = one.author.chars().filter(|c| !c.is_control()).collect();
             let who: String = who.chars().take(40).collect();
             list.push(Branch {
-                who: if who.is_empty() { name.clone() } else { who },
+                who: if MAIN.contains(&name.as_str()) {
+                    "The main branch".into()
+                } else if who.is_empty() {
+                    name.clone()
+                } else {
+                    who
+                },
                 branch: name,
                 at: one.at,
                 state,
