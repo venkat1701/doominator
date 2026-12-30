@@ -55,6 +55,8 @@ export type Team = {
   doing: { text: string | null; hidden: boolean; held: boolean }
   touching: Touch[]
   fresh: boolean
+  /** A file that changes each time a teammate's work arrives directly. */
+  arrived?: { file: string; mark: string } | null
   /** Set when teammates' computers connect to each other directly. */
   direct?: {
     online: boolean

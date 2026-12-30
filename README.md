@@ -49,7 +49,10 @@ irm https://github.com/venkat1701/doominator/releases/latest/download/install.ps
 
 You need Claude Code and Git 2.29 or newer. The installer adds the plugin to
 Claude Code and puts `doom` on your PATH, without root or administrator rights.
-Run it again to update.
+
+To update, type `/doom update` in Claude Code, then restart it. doominator asks
+GitHub twice a day whether there is a newer version and tells you; it never
+installs one by itself. To stop it asking, set `DOOM_NO_UPDATE_CHECK=1`.
 
 Or let your agent do it. Paste this into Claude Code:
 

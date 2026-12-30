@@ -22,7 +22,7 @@ use tokio::sync::{Notify, Semaphore, watch};
 use tokio::time::{sleep, timeout};
 
 const ALPN: &[u8] = b"doominator/1";
-const TICK: Duration = Duration::from_secs(1);
+const TICK: Duration = Duration::from_millis(250);
 /// How long a question stays open when there is nothing new.
 const HOLD: Duration = Duration::from_secs(25);
 const DIAL: Duration = Duration::from_secs(20);

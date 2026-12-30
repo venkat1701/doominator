@@ -265,6 +265,24 @@ fn java_work_in_worktrees_reaches_the_other_computer() {
         now["people"][0]["touching"][0]["path"] == "Pages.java"
     });
     assert_eq!(seen["people"][0]["touching"][0]["names"][0], "Pages.read");
+    // The plugin watches this file to know when to look again.
+    let file = PathBuf::from(seen["arrived"]["file"].as_str().unwrap());
+    let before = seen["arrived"]["mark"].as_str().unwrap();
+    let side = place.all.path().join("maya-side");
+    std::fs::write(side.join("Pages.java"), java.replace("close()", "shut()")).unwrap();
+    sync(&maya);
+    let started = Instant::now();
+    while std::fs::read_to_string(&file).unwrap() == before {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "nothing arrived"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    println!("arrived after {:?}", started.elapsed());
+    let mine = java.replace("return id;", "return id + 1;");
+    std::fs::write(side.join("Pages.java"), mine).unwrap();
+    sync(&maya);
     work(
         &arjun,
         "arjun-side",

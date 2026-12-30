@@ -56,6 +56,12 @@ const MOST_NOTICED = 5
 let noticed = 0
 // The person waits for this one.
 const RECALL_MS = 1500
+// How soon what Claude changed goes to teammates. A command may not have
+// changed anything, so those are looked at less often.
+const SHARE_EDIT_MS = 2000
+const LOOK_EVERY_MS = 1000
+const SHARE_COMMAND_MS = 8000
+const UPDATES_EVERY_MS = 12 * 60 * 60 * 1000
 const FETCH_EVERY_MS = 3 * 60 * 1000
 const EDITS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 
@@ -397,6 +403,51 @@ const syncQuietly = async ($: EngineInterface) => {
   return true
 }
 
+// Looks as soon as a teammate's work arrives. Reading one small file each second
+// starts no program, so it costs next to nothing. The slower timer stays for
+// what this misses.
+let lookedAt = ''
+const lookForWork = async ($: EngineInterface) => {
+  const { arrived } = (await read($, team)) ?? {}
+  if (!arrived) {
+    return
+  }
+  const mark = await $.fs.read(arrived.file).catch(() => '')
+  if (mark && mark !== arrived.mark && mark !== lookedAt) {
+    lookedAt = mark
+    await syncQuietly($)
+  }
+}
+
+// Sends what changed a moment later, so several edits in a row go together.
+let sharesAt = Infinity
+const shareSoon = async ($: EngineInterface, ms: number) => {
+  if (!(await read($, team))) {
+    return
+  }
+  const now = await $.clock.now()
+  const at = now + ms
+  // One whose time has passed never came.
+  if (at >= sharesAt && now < sharesAt) {
+    return
+  }
+  sharesAt = at
+  $.clock.after(ms, () => {
+    if (sharesAt === at) {
+      sharesAt = Infinity
+      void syncTeam($, false).catch(() => null)
+    }
+  })
+}
+
+const lookForUpdate = async ($: EngineInterface) => {
+  const ran = await $.process.run([program($.plugin.root), 'update', '--check'])
+  const version = ran.exitCode === 0 ? ran.stdout.trim() : ''
+  if (/^\d+\.\d+\.\d+$/.test(version)) {
+    await $.ui.toast(`doominator ${version} is out. To get it: /doom update`)
+  }
+}
+
 // Claude Code already puts the plugin's name in front of what a command says.
 const reply = (ran: { stdout: string; stderr: string }) =>
   (ran.stdout || ran.stderr).trim().replace(/^doom: /, '')
@@ -407,7 +458,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'doom',
       description:
-        "See clashes with teammates. Also: invite, join LINK, approve NAME, remove NAME, leave, talk, ask NAME QUESTION, memory, remember TEXT, note TEXT (only for you), or a branch",
+        "See clashes with teammates. Also: invite, join LINK, approve NAME, remove NAME, leave, talk, ask NAME QUESTION, memory, remember TEXT, note TEXT (only for you), update, or a branch",
     })
     await $.tool.register({
       name: SAY,
@@ -465,6 +516,9 @@ export const register: Register = (on, options) => {
     await findPage($)
     void syncQuietly($)
     $.clock.every(SYNC_EVERY_MS, () => syncQuietly($))
+    $.clock.every(LOOK_EVERY_MS, () => lookForWork($).catch(() => undefined))
+    void lookForUpdate($).catch(() => undefined)
+    $.clock.every(UPDATES_EVERY_MS, () => lookForUpdate($).catch(() => undefined))
     void fetchQuietly($)
     $.clock.every(FETCH_EVERY_MS, () => fetchQuietly($))
     return next(e)
@@ -552,6 +606,9 @@ export const register: Register = (on, options) => {
       EDITS.includes(e.tool) && 'file_path' in e ? e.file_path : undefined,
       'command' in e ? e.command : undefined,
     )
+    if ('command' in e || EDITS.includes(e.tool)) {
+      void shareSoon($, 'command' in e ? SHARE_COMMAND_MS : SHARE_EDIT_MS).catch(() => undefined)
+    }
     // A subagent's reading never reaches this conversation.
     if (e.agentId === undefined && 'file_path' in e && ran.deny === undefined && !ran.isError) {
       learn(e.file_path)
@@ -593,6 +650,12 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'doom' }, async ($, e) => {
     const branch = e.args.trim()
+    if (branch === 'update') {
+      const ran = await $.process.run([program($.plugin.root), 'update'], {
+        timeoutMs: 5 * 60_000,
+      })
+      return { text: reply(ran) }
+    }
     const [first = '', ...after] = branch.split(/\s+/)
     const isTeam =
       ['invite', 'join', 'leave', 'hide', 'show'].includes(branch) ||
