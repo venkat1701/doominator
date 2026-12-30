@@ -12,18 +12,29 @@
    buttons are pills. Text is 13, 15 or 20. */
 :root {
   color-scheme: dark;
-  --bg: #0c0c0e; --panel: #151518; --raise: #202024; --lift: #2b2b30;
-  --ink: #ededf0; --body: #c9c9cf; --soft: #93939c;
+  --bg: #0c0c0e; --panel: #151518; --raise: #222227; --lift: #303037;
+  --ink: #f5f5f7; --body: #d2d2d8; --soft: #a0a0aa;
   --call: #3543ff; --call-deep: #1c26b8; --call-soft: #8d96ff;
   --r: 12px; --R: 20px;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
-body { margin: 0; height: 100dvh; background: var(--bg); color: var(--body); font: 15px/1.6 ui-rounded, -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden }
+body { margin: 0; height: 100dvh; background: var(--bg); color: var(--body); font: 15px/1.6 ui-rounded, -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: start; transition: background .15s }
-:focus-visible { outline: 2px solid var(--soft); outline-offset: 2px }
-h1, h2, p { margin: 0; font-size: inherit; font-weight: 400 }
+/* Where scrollbars take up room, as on Windows: a slim rounded bar without a track or arrows. */
+.bars ::-webkit-scrollbar { width: 12px; height: 12px }
+.bars ::-webkit-scrollbar-button { display: none }
+.bars ::-webkit-scrollbar-track { background: none }
+.bars ::-webkit-scrollbar-corner { background: none }
+.bars ::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 99px; background: #4a4a54 content-box }
+.bars ::-webkit-scrollbar-thumb:hover { background-color: #74747f }
+@supports not selector(::-webkit-scrollbar) { .bars * { scrollbar-width: thin; scrollbar-color: #4a4a54 transparent } }
+/* Rings are for finding your way by keyboard. A click never draws one. */
+:focus-visible { outline: 0 }
+.keys :focus-visible { outline: 2px solid #c9c9d2; outline-offset: 2px }
+.keys :is(section, textarea):focus-visible { outline: 0 }
+h1, h2, h3, p { margin: 0; font-size: inherit; font-weight: 400 }
 .name { color: var(--ink); font-weight: 550 }
 .small, .agent p, .agent time, .group, header p, .person p, .person .state, .brand .count { font-size: 13px; color: var(--soft) }
 .cut, .agent b, .agent p, header p, summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -69,24 +80,32 @@ header div { flex: 1 }
 #log > .row:first-child { margin-top: 0 }
 .you { margin-inline-start: auto; max-width: min(560px, 85%); background: var(--lift); color: var(--ink); padding: 10px 18px; border-radius: var(--R); white-space: pre-wrap }
 .you.going { opacity: .5 }
-.said { margin-block: 14px }
-.said p + p, .said p + ul, .said ul + p, .said pre + p { margin-top: 10px }
-.said ul { margin: 6px 0; padding-inline-start: 20px }
+.you.long { max-height: 210px; overflow: hidden; mask-image: linear-gradient(#000 60%, transparent) }
+.row.fold { flex-direction: column; align-items: end; gap: 6px } .row.fold .link { margin: 0 12px 0 0 }
+.said { margin-block: 20px }
+.said :where(p, ul, ol, pre, blockquote, .table) { margin: 0 } .said * + :is(p, ul, ol) { margin-top: 14px } .said :is(h2, h3) + * { margin-top: 8px } .said * + :is(pre, blockquote, .table) { margin-top: 16px }
+.said :is(ul, ol) { padding-inline-start: 24px } .said li + li { margin-top: 6px } .said li > :is(ul, ol) { margin-top: 6px }
+.said blockquote { color: var(--soft); padding-inline-start: 20px; background: radial-gradient(circle, #5a5a64 1.6px, transparent 2px) 0 0 / 4px 9px repeat-y }
+.said hr { height: 4px; border: 0; margin: 24px 0; background: radial-gradient(circle, #45454d 1.6px, transparent 2px) 0 0 / 9px 4px repeat-x }
+.said pre { white-space: pre; overflow-wrap: normal }
+.said a { color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--soft) } .said a:hover { text-decoration-color: currentColor }
+.table { overflow: auto; background: var(--raise); border-radius: var(--r); padding: 6px 18px }
+table { border-collapse: collapse; width: 100% } th { color: var(--soft); font-size: 13px; font-weight: 400 } th, td { text-align: start; vertical-align: top; padding: 9px 22px 9px 0; min-width: 90px } td { border-top: 1px solid var(--lift) }
 .said li::marker { color: var(--soft) }
-.said h2 { color: var(--ink); font-weight: 550; margin-top: 16px }
+.said :is(h2, h3) { color: var(--ink); font-weight: 600; margin: 0 } .said h2 { font-size: 20px; line-height: 1.35 } .said h3 { font-size: 15px } .said * + h2 { margin-top: 28px } .said * + h3 { margin-top: 22px }
 strong { color: var(--ink); font-weight: 550 }
 code { font: 13px var(--mono); color: var(--ink); background: var(--raise); padding: 2px 6px; border-radius: 6px }
 pre { margin: 12px 0; padding: 13px 17px; background: var(--raise); color: var(--ink); border-radius: var(--r); font: 13px/1.6 var(--mono); overflow: auto; white-space: pre-wrap }
-details { margin-block: 8px; color: var(--soft) }
+details { margin-block: 12px; color: var(--soft) }
 summary { display: flex; align-items: center; gap: 12px; cursor: pointer; width: fit-content; max-width: 100%; list-style: none; border-radius: var(--r) }
 summary::-webkit-details-marker { display: none }
 summary:hover, details[open] summary { color: var(--ink) }
 details ul { margin: 4px 0 8px 33px; padding: 0; list-style: none }
-details li { font: 13px/1.75 var(--mono) }
+details li { margin-top: 8px; font-size: 13px } details li span { display: block; color: var(--body) } details li code { background: none; padding: 0; font-size: 12px; color: var(--soft) }
 .live { display: flex; gap: 14px; align-items: center; color: var(--ink); margin-block: 18px }
 
 #mist { position: absolute; z-index: -1; inset: auto 0 0; width: 100%; height: 240px; opacity: 0; transition: opacity 1s }
-#mist.on { opacity: 1 }
+#mist.on { opacity: 1 } #mist.calm { opacity: .55 }
 
 /* Asking and writing */
 footer { padding: 6px 28px 24px }
@@ -103,7 +122,9 @@ footer > * { max-width: 720px; margin-inline: auto }
 #ask .plain:hover { background: #151d92 }
 #ask :focus-visible { outline-color: #fff }
 form { display: flex; align-items: end; gap: 8px; background: var(--raise); padding: 7px 7px 7px 20px; border-radius: 27px }
-form:focus-within { box-shadow: 0 0 0 1.5px #55555e }
+footer form, .new form { transition: background .2s }
+footer form:focus-within, .new form:focus-within { background: #27272c }
+.keys form:has(textarea:focus) { box-shadow: 0 0 0 1.5px #7b7b87 }
 textarea { flex: 1; font: inherit; color: var(--ink); background: none; border: 0; outline: 0; resize: none; padding: 8px 0; max-height: 200px; field-sizing: content }
 textarea::placeholder { color: var(--soft) }
 #send { width: 40px; height: 40px; padding: 0; justify-content: center }
@@ -182,17 +203,18 @@ button.one { width: 100% }
 #oops[hidden] { display: none }
 
 /* A new agent */
-.new { display: grid; grid-template-columns: minmax(0, 520px) minmax(0, 1fr); gap: 60px; align-items: center; min-height: 100% }
-.new canvas { width: 100%; max-width: 420px; aspect-ratio: 1; justify-self: center }
-.new form { display: grid; gap: 8px; justify-items: start; background: none; padding: 0; border-radius: 0 }
-.new label { font-weight: 550; margin-top: 14px }
-#where, #task { width: 100%; max-height: none; font: inherit; color: var(--ink); background: var(--raise); border: 0; border-radius: var(--r); padding: 13px 16px }
-#where { appearance: none; text-overflow: ellipsis; padding-inline-end: 44px; background: var(--raise) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' fill='%23a3a3ad'%3E%3Ccircle cx='.7' cy='2' r='.55'/%3E%3Ccircle cx='2.1' cy='3.4' r='.55'/%3E%3Ccircle cx='3.5' cy='4.8' r='.55'/%3E%3Ccircle cx='4.9' cy='3.4' r='.55'/%3E%3Ccircle cx='6.3' cy='2' r='.55'/%3E%3C/svg%3E") no-repeat right 16px center / 15px }
-#task { resize: none; min-height: 150px; field-sizing: content }
-.new .solid { margin: 12px 0 4px } .new .solid:disabled { background: var(--lift); color: var(--soft) }
-.new summary { color: var(--soft); cursor: pointer } .new pre { user-select: all; margin-top: 8px }
+.new { display: flex; flex-direction: column; margin: -6px -28px -40px; height: calc(100% + 46px) }
+.new > div { flex: 1 0 auto; display: grid; align-content: center; justify-self: center; width: 100%; max-width: 736px; margin: auto; padding: 24px 28px }
+.new > canvas { flex: 0 1 auto; width: 100%; height: clamp(110px, 36vh, 420px); min-height: 70px }
+.new label { display: block; color: var(--ink); font-size: 32px; line-height: 1.2; letter-spacing: -.015em; font-weight: 550; text-align: center; text-wrap: balance; margin-bottom: 26px }
+.new form { display: block; padding: 10px; border-radius: 26px; background: var(--raise) }
+#task { display: block; width: 100%; min-height: 104px; max-height: 40vh; padding: 10px 14px }
+.new .bar { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+#where { appearance: none; max-width: 62%; font: inherit; font-size: 13px; color: var(--ink); text-overflow: ellipsis; border: 0; border-radius: 99px; padding: 9px 38px 9px 16px; background: var(--lift) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' fill='%23a3a3ad'%3E%3Ccircle cx='.7' cy='2' r='.55'/%3E%3Ccircle cx='2.1' cy='3.4' r='.55'/%3E%3Ccircle cx='3.5' cy='4.8' r='.55'/%3E%3Ccircle cx='4.9' cy='3.4' r='.55'/%3E%3Ccircle cx='6.3' cy='2' r='.55'/%3E%3C/svg%3E") no-repeat right 15px center / 13px }
+.new .small, .new details { text-align: center; margin: 14px auto 0; max-width: 520px } .new details { font-size: 13px } .new summary { margin: auto }
+.new .solid:disabled { background: var(--lift); color: var(--soft) }
+.new pre { user-select: all; margin-top: 8px }
 .team-link .need { margin-inline-start: auto; background: var(--call); color: #fff; border-radius: 99px; padding: 2px 11px; font-size: 13px }
-@media (max-width: 1080px) { .new { grid-template-columns: minmax(0, 560px); align-items: start } .new canvas { display: none } }
 
 /* Memory */
 .memory { margin: 26px 0 }
@@ -227,6 +249,7 @@ aside > h2 { padding: 0 14px 12px }
 @media (max-width: 1080px) { #app, #app.team { grid-template-columns: 270px minmax(0, 1fr) } aside { display: none } }
 @media (max-width: 720px) {
   #app, #app.team { grid-template-columns: minmax(0, 1fr); padding: 0 } #back { display: flex } main { border-radius: 0 } nav { padding: 18px 10px }
+  .new { margin-inline: -16px } .new > div { padding-inline: 16px } .new label { font-size: 27px } .new > canvas { height: 24vh }
   #app:not(.reading) main { display: none } #app.reading nav { display: none }
   header, footer, #log, #board { padding-inline: 16px } #app.board { grid-template-columns: minmax(0, 1fr) }
   .one { grid-template-columns: 32px minmax(0, 1fr) auto } .one > .task, .one > .none, .one .slot, .one .share, .one .touch { grid-column: 2 / -1 } .one .with { grid-row: 1; grid-column: 3 } .who p { max-width: 112px } .map { height: 440px } .tie.people b { display: none } .memo.yours p { flex-basis: 100% } .how { padding: 18px } .track li { font-size: 12px } .talk p { max-width: 92% } textarea { font-size: 16px } .agent { padding-block: 14px }
@@ -288,7 +311,10 @@ const dots = (name, size = 21, key) => {
   if (key) was.set(key, name)
   return n
 }
-const did = text => dots({ Ran: 'run', Read: 'read', Edited: 'edit', Wrote: 'edit', Searched: 'search', Told: 'told', doom: 'told' }[text.split(' ')[0]] ?? 'use')
+const did = text => dots({ Ran: 'run', Read: 'read', Edited: 'edit', Wrote: 'edit', Searched: 'search', Told: 'told', doom: 'told' }[text.split('\n').at(-1).split(' ')[0]] ?? 'use')
+
+// A folder without the part that is the same for all of this person's.
+const short = path => path.replace(/^\\\\\?\\/, '').replace(/^(\/(Users|home)\/|[a-z]:\\Users\\)[^\\/]+/i, '~')
 
 // Dither: a dot is drawn where the picture is brighter than an ordered
 // pattern, so any shade comes out as more or fewer dots of one size.
@@ -302,18 +328,27 @@ const SHADES = {
     const z = Math.sqrt(1 - d), lit = Math.max(0, -u * .45 - v * .5 + z * .74), land = drift(Math.atan2(u, z) * 1.5 + t * .35, v * 2.2, 0)
     return .05 + lit * (land > .5 ? 1.05 : .42)
   },
+  // The edge of the same world, close up, with light along the rim.
+  rim: (x, y, t, wide) => {
+    const u = (x - .5) * wide, far = Math.hypot(u, y - 2.42) / 2.2
+    if (far > 1) return Math.max(0, 1 - (far - 1) * 14) * .2
+    const deep = 1 - far, land = drift(u * 1.5 + t * .1, deep * 7, 0)
+    return .03 + (Math.exp(-deep * 7) + .1) * (land > .5 ? 1 : .42)
+  },
   gone: (x, y, t) => SHADES.globe(x, y, t) * .3,
   mist: (x, y, t) => y * y * (.25 + .75 * drift(x * 5, y * 1.5, t * .8)) * .8,
   call: (x, y, t) => Math.max(0, (x - .5) * 2) ** 1.6 * (.35 + drift(x * 3, y * 1.6, t * .5)),
 }
 const paint = c => {
-  const { shade, cell, ink } = c.dataset, size = +cell, w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2)
+  const { shade, cell, ink } = c.dataset, w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2)
+  // Whole pixels between dots, or they bunch up where the screen is scaled to 125% or 150%.
+  const size = Math.round(cell * sharp) / sharp
   if (!w || !h) return
   if (c.width !== Math.round(w * sharp) || c.height !== Math.round(h * sharp)) { c.width = Math.round(w * sharp); c.height = Math.round(h * sharp) }
   const g = c.getContext('2d'), t = performance.now() / 1000
   g.setTransform(sharp, 0, 0, sharp, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = ink; g.beginPath()
   for (let j = 0, y = size / 2; y < h; y += size, j++) for (let i = 0, x = size / 2; x < w; x += size, i++) {
-    if (SHADES[shade](x / w, y / h, t) > (ORDER[(j % 8) * 8 + i % 8] + .5) / 64) { g.moveTo(x + size * .42, y); g.arc(x, y, size * .42, 0, 7) }
+    if (SHADES[shade](x / w, y / h, t, w / h) > (ORDER[(j % 8) * 8 + i % 8] + .5) / 64) { g.moveTo(x + size * .42, y); g.arc(x, y, size * .42, 0, 7) }
   }
   g.fill()
 }
@@ -374,35 +409,76 @@ const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n
 const doing = a => a.ask ? 'Wants to: ' + a.ask.title.replace(/^Ran /, 'run ').replace(/^Edited /, 'edit ').replace(/^Wrote /, 'write ').replace(/^Read /, 'read ').replace(/^Used /, 'use ')
   : a.status === 'waiting' ? 'Waiting for you in its terminal'
   : a.people?.some(p => p.state === 'people') ? 'You and a teammate need to decide'
-  : a.status === 'busy' ? (a.items.at(-1)?.role === 'step' ? a.items.at(-1).text : 'Thinking') : last(a, 'you') ?? 'Ready for work'
+  : a.status === 'busy' ? (a.items.at(-1)?.role === 'step' ? a.items.at(-1).text.split('\n')[0] : 'Thinking') : last(a, 'you') ?? 'Ready for work'
 const ago = at => { const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d' }
 // Redraw a part only when what it shows has changed, so selections and
 // scrolling survive.
 const once = (part, value, draw) => { const now = JSON.stringify(value); if (drawn[part] !== now) { drawn[part] = now; draw() } }
 
 // Claude's words, built as nodes so nothing in them can become markup.
-const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map(t =>
+const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|(?<![\w*])\*(?=\S)[^*\n]+(?<=\S)\*(?![\w*])|(?<!\w)_(?=\S)[^_\n]+(?<=\S)_(?!\w)|\[[^\]\n]+\]\(https?:[^)\s]+\)|https?:\/\/[^\s<>()|]+[^\s<>()|.,:;!?'"])/).map(t => {
+  const to = t.match(/^(?:\[(.+)\]\()?(https?:[^)\s]+)\)?$/)
+  return to ? el('a', { href: to[2], target: '_blank', rel: 'noreferrer', textContent: to[1] ?? to[2] }) :
   t.length > 2 && t[0] === '`' && t.at(-1) === '`' ? el('code', { textContent: t.slice(1, -1) })
-  : t.length > 4 && t.startsWith('**') && t.endsWith('**') ? el('strong', {}, ...inline(t.slice(2, -2))) : t)
-const words = text => {
-  const out = el('div', { className: 'said' })
-  text.split(/^```.*$/m).forEach((part, i) => {
-    if (i % 2) return out.append(el('pre', { textContent: part.replace(/^\n|\n$/g, '') }))
-    for (const block of part.split(/\n{2,}/).filter(b => b.trim())) {
-      let list, para
-      for (const line of block.split('\n')) {
-        const item = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/), head = line.match(/^#+\s+(.*)/)
-        if (item) { para = null; if (!list) out.append(list = el('ul')); list.append(el('li', {}, ...inline(item[1]))) }
-        else if (head) { list = para = null; out.append(el('h2', {}, ...inline(head[1]))) }
-        else if (para) para.append(el('br'), ...inline(line))
-        else if (line.trim()) { list = null; out.append(para = el('p', {}, ...inline(line))) }
+  : t.length > 4 && t.startsWith('**') && t.endsWith('**') ? el('strong', {}, ...inline(t.slice(2, -2)))
+  : t.length > 4 && t.startsWith('~~') && t.endsWith('~~') ? el('s', {}, ...inline(t.slice(2, -2)))
+  : /^([*_])\S(.*\S)?\1$/.test(t) && t.length > 2 ? el('em', {}, ...inline(t.slice(1, -1))) : t
+})
+const cells = line => line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replaceAll('\\|', '|'))
+const table = ([head, , ...rows]) => el('div', { className: 'table' }, el('table', {}, el('thead', {}, el('tr', {}, ...cells(head).map(c => el('th', { scope: 'col' }, ...inline(c))))),
+  el('tbody', {}, ...rows.map(r => el('tr', {}, ...cells(r).map(c => el('td', {}, ...inline(c))))))))
+const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)/, deep = line => line.match(/^\s*/)[0].length
+const blocks = (lines, out) => {
+  let para = null
+  const add = node => { para = null; out.append(node) }
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n], fence = line.match(/^\s*(`{3,}|~{3,})/), head = line.match(/^\s{0,3}(#{1,6})\s+(.*)/), item = line.match(ITEM)
+    if (fence) {
+      const code = [], by = deep(line)
+      while (++n < lines.length && !lines[n].trim().startsWith(fence[1])) code.push(lines[n].slice(Math.min(by, deep(lines[n]))))
+      add(el('pre', { textContent: code.join('\n'), tabIndex: 0 }))
+    } else if (!line.trim()) para = null
+    else if (/^\s*\|/.test(line) && /^\s*\|[\s:|-]+$/.test(lines[n + 1] ?? '')) {
+      const from = n; while (/^\s*\|/.test(lines[n + 1] ?? '')) n++
+      add(table(lines.slice(from, n + 1)))
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) add(el('hr'))
+    else if (head) add(el(head[1].length < 3 ? 'h2' : 'h3', {}, ...inline(head[2])))
+    else if (/^\s*>/.test(line)) {
+      const said = [line]; while (/^\s*>/.test(lines[n + 1] ?? '')) said.push(lines[++n])
+      add(blocks(said.map(l => l.replace(/^\s*> ?/, '')), el('blockquote')))
+    } else if (item) {
+      // Everything indented under a point belongs to it, blank lines too.
+      const isNumbered = /\d/.test(item[2]), list = el(isNumbered ? 'ol' : 'ul', isNumbered ? { start: parseInt(item[2]) } : {})
+      const next = i => { const m = lines[i]?.match(ITEM); return m && m[1].length <= item[1].length && /\d/.test(m[2]) === isNumbered }
+      for (; next(n); n++) {
+        const m = lines[n].match(ITEM), body = [m[3]], by = m[1].length + m[2].length + 1
+        for (; n + 1 < lines.length; n++) {
+          const l = lines[n + 1], after = l.trim() ? l : lines.slice(n + 2).find(k => k.trim())
+          if (after === undefined || (deep(after) <= m[1].length && (after !== l || !lines[n].trim() || ITEM.test(l) || /^\s*(#|>|\||```|~~~)/.test(l)))) break
+          body.push(l.slice(Math.min(by, deep(l))))
+        }
+        list.append(blocks(body, el('li')))
+        while (!lines[n + 1]?.trim() && next(n + 2)) n++
       }
-    }
-  })
+      n--; add(list)
+    } else if (para) para.append(el('br'), ...inline(line.trim()))
+    else out.append(para = el('p', {}, ...inline(line.trim())))
+  }
   return out
 }
-const steps = (label, list, key) => {
-  const d = el('details', {}, el('summary', {}, did(label), el('span', { textContent: label })), el('ul', {}, ...list.map(t => el('li', { textContent: t }))))
+const words = text => blocks(text.split('\n'), el('div', { className: 'said' }))
+// A long paste is folded, so it doesn't bury the conversation.
+const unfolded = new Set()
+const typed = text => {
+  const said = el('div', { className: 'you', textContent: text })
+  if (text.length < 900 && text.split('\n').length < 14) return el('div', { className: 'row' }, said)
+  const more = el('button', { className: 'link' }), fit = () => { const all = unfolded.has(text); said.classList.toggle('long', !all); more.textContent = all ? 'Show less' : 'Show all'; more.setAttribute('aria-expanded', all) }
+  more.onclick = () => { unfolded.delete(text) || unfolded.add(text); fit() }
+  fit(); return el('div', { className: 'row fold' }, said, more)
+}
+const steps = (text, list, key) => {
+  const [label] = text.split('\n'), more = list.length > 1 ? `, and ${list.length - 1} more` : ''
+  const d = el('details', {}, el('summary', {}, did(text), el('span', { textContent: label + more })), el('ul', {}, ...list.map(t => { const [what, how] = t.split('\n'); return el('li', {}, how ? el('span', { textContent: what }) : null, el('code', { textContent: how ?? what })) })))
   d.dataset.key = key; return d
 }
 
@@ -421,7 +497,7 @@ const drawList = () => {
     const held = document.activeElement?.dataset?.id
     $('nav').replaceChildren(
       el('div', { className: 'brand name' }, dots('doom', 32), 'doom', el('span', need ? { className: 'count need', textContent: `${need} need${need > 1 ? '' : 's'} you` } : { className: 'count', textContent: agents.some(a => kind(a) === 'busy') ? `${agents.filter(a => kind(a) === 'busy').length} working` : 'All quiet' })),
-      link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', callers() ? `${callers()} to let in` : crowd(), callers()) : '',
+      link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', callers() ? `${callers()} to let in` : shared().some(a => a.people.length) ? crowd() : '', callers()) : '',
       link('memory', 'told', 'Memory', open ? `${open} to answer` : '', open),
       ...groups.flatMap(([k, name]) => {
         const some = agents.filter(a => kind(a) === k)
@@ -540,11 +616,11 @@ const drawMemory = () => {
 }
 // Starts a session that needs no terminal. Claude Code keeps it running.
 const drawNew = () => {
-  $('header h1').textContent = 'New agent'; $('header p').textContent = 'It starts right away, without a terminal'
+  $('header h1').textContent = 'New agent'; $('header p').textContent = 'Starts right away, without a terminal'
   if (!projects) { projects = []; call('/api/projects', {}).then(r => { projects = r.projects; drawn.board = null; draw() }).catch(() => {}) }
   once('board', ['new', projects, start], () => {
-    const pick_ = el('select', { id: 'where' }, ...projects.map(p => el('option', { value: p.path, textContent: `${p.name}   ${p.path.replace(/^\/(Users|home)\/[^/]+/, '~')}` })))
-    const task = el('textarea', { id: 'task', rows: 5, placeholder: 'Add a refund button to the order page' }), go = el('button', { className: 'solid', textContent: 'Start agent', disabled: true }), busy = el('p', { className: 'small' })
+    const pick_ = el('select', { id: 'where' }, ...projects.map(p => el('option', { value: p.path, textContent: `${p.name}   ${short(p.path)}` })))
+    const task = el('textarea', { id: 'task', rows: 3, placeholder: 'Add a refund button to the order page' }), go = el('button', { className: 'solid', textContent: 'Start agent', disabled: true }), busy = el('p', { className: 'small' })
     const here = agents.find(a => a.id === chosen)
     if (here && projects.some(p => p.path === (here.root ?? here.path))) pick_.value = here.root ?? here.path
     const check = () => {
@@ -553,13 +629,15 @@ const drawNew = () => {
     }
     task.oninput = pick_.onchange = check; check()
     task.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.target.form.requestSubmit() } }
-    $('#board').replaceChildren(el('div', { className: 'new' }, el('form', { onsubmit: async e => {
-      e.preventDefault(); go.disabled = true; go.textContent = 'Starting'
-      if (await act(async () => { expected = (await call('/api/start', { path: pick_.value, task: task.value })).id })) task.value = ''
-      go.textContent = expected ? 'Waiting for it to appear' : 'Start agent'; if (!expected) check()
-    } }, el('label', { htmlFor: 'where', textContent: 'Project' }), pick_, busy, el('label', { htmlFor: 'task', textContent: 'What should it do?' }), task, go,
+    pick_.ariaLabel = 'Project'
+    $('#board').replaceChildren(el('div', { className: 'new' }, el('div', {}, el('label', { htmlFor: 'task', textContent: 'What should the new agent do?' }),
+      el('form', { onsubmit: async e => {
+        e.preventDefault(); go.disabled = true; go.textContent = 'Starting'
+        if (await act(async () => { expected = (await call('/api/start', { path: pick_.value, task: task.value })).id })) task.value = ''
+        go.textContent = expected ? 'Waiting for it to appear' : 'Start agent'; if (!expected) check()
+      } }, task, el('div', { className: 'bar' }, pick_, go)), busy,
       el('p', { className: 'small', textContent: 'It asks you here before doing anything your Claude settings don’t allow. It uses your Claude limits.' }),
-      el('details', {}, el('summary', { textContent: 'Is a project missing?' }), el('p', { className: 'small', textContent: 'Only folders you have told Claude Code you trust are listed. Open yours once in a terminal with this:' }), el('pre', { textContent: start }))), dither('globe', 5, '#ededf0')))
+      el('details', {}, el('summary', { textContent: 'Is a project missing?' }), el('p', { className: 'small', textContent: 'Only folders you have told Claude Code you trust are listed. Open yours once in a terminal with this:' }), el('pre', { textContent: start }))), dither('rim', 7, '#c9c9d1')))
     if (matchMedia('(min-width: 721px)').matches) task.focus()
   })
 }
@@ -596,9 +674,9 @@ const drawTeam = () => {
 
 const drawAgent = a => {
   $('header h1').textContent = a.project
-  $('header p').textContent = [a.branch, a.path.replace(/^\/(Users|home)\/[^/]+/, '~')].filter(Boolean).join(', ')
+  $('header p').textContent = [a.branch, short(a.path)].filter(Boolean).join(', ')
   $('#stop').hidden = a.status !== 'busy'; $('#close').hidden = !a.started || a.status === 'busy'
-  $('#mist').className = a.status === 'busy' && !a.ask ? 'on' : ''
+  $('#mist').className = a.status === 'busy' && !a.ask ? 'on' : 'calm'
   const waiting = sending.get(a.id)?.filter(t => !a.items.some(i => i.role === 'you' && i.text.includes(t))) ?? []
   sending.set(a.id, waiting)
   once('log', [a.id, a.items, a.status, !!a.ask, waiting], () => {
@@ -610,8 +688,8 @@ const drawAgent = a => {
       const it = a.items[i]
       if (it.role === 'step') {
         const some = []; while (a.items[i]?.role === 'step') some.push(a.items[i++].text); i--
-        out.push(some.length === 1 ? steps(some[0], some, some[0]) : steps(`${some.at(-1)}, and ${some.length - 1} more`, some, some[0]))
-      } else if (it.role === 'you') out.push(el('div', { className: 'row' }, el('div', { className: 'you', textContent: it.text })))
+        out.push(some.length === 1 ? steps(some[0], some, some[0]) : steps(some.at(-1), some, some[0]))
+      } else if (it.role === 'you') out.push(typed(it.text))
       else if (it.role === 'doom') out.push(steps('doom told this agent about a teammate', [it.text], it.text.slice(0, 80)))
       else out.push(words(it.text))
     }
@@ -673,6 +751,12 @@ box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 $('#stop').onclick = () => act(() => call('/api/stop', { id: chosen }))
 $('#close').onclick = () => act(() => call('/api/close', { id: chosen }))
 $('#back').onclick = () => app.classList.remove('reading')
+const probe = document.body.appendChild(el('div', { style: 'position: absolute; visibility: hidden; width: 50px; height: 50px; overflow: scroll' }))
+document.documentElement.classList.toggle('bars', probe.offsetWidth > probe.clientWidth)
+probe.remove()
+const isKeys = on => document.documentElement.classList.toggle('keys', on)
+addEventListener('pointerdown', () => isKeys(false), true)
+addEventListener('keydown', e => { if (e.key === 'Tab' || (e.key.startsWith('Arrow') && !e.target.matches('input, textarea, select'))) isKeys(true) }, true)
 // Outside the message box: arrows move between agents, / starts writing.
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target === box || e.target.matches('input, textarea, select') || app.hidden) return
