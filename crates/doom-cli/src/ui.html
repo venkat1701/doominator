@@ -46,6 +46,9 @@ svg { display: block; flex: none; fill: currentColor }
 /* Dot grids */
 circle { transform-box: fill-box; transform-origin: center; transition: scale .6s cubic-bezier(.4, 0, .2, 1) }
 .busy .moves { animation: ripple 2.4s ease-in-out infinite }
+@keyframes beat { 0%, 100% { scale: .8 } 50% { scale: 1.2 } }
+@keyframes flip { 0% { opacity: var(--was); scale: 1 } 50% { opacity: var(--was); scale: 1 0 } }
+.flip { animation: flip .5s ease-in-out backwards }
 @keyframes ripple { 0%, 100% { scale: .28 } 50% { scale: 1 } }
 @media (prefers-reduced-motion: reduce) { circle { animation: none !important; transition: none } }
 
@@ -181,6 +184,14 @@ button.one:hover { background: var(--lift) }
 .tie[aria-pressed=true] { background: var(--lift); color: var(--ink) }
 .tie.people { background: var(--call); color: #fff } .tie.people b { color: #fff }
 .tie.people[aria-pressed=true] { outline: 2px solid var(--call-soft); outline-offset: 2px }
+/* The project as a map: a block for each folder, a dot for each file. */
+.land { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px }
+.plot { flex: 1 1 auto; max-width: 300px; padding: 11px 14px 13px; border-radius: var(--r); background: #1a1a1e; color: #3d3d45 }
+.plot.here { background: var(--raise) }
+.plot p { max-width: 230px; font-size: 13px; color: var(--soft); margin-bottom: 9px }
+.plot.here p { color: var(--ink) }
+.plot .on { fill: #c9c9cf } .plot .both { fill: #fff; animation: beat 1.8s ease-in-out infinite } .plot .call { fill: #5b68ff; animation: beat 1.8s ease-in-out infinite }
+.plot .who-here { color: var(--soft); margin: 9px 0 0 }
 .how { background: var(--raise); border-radius: var(--R); padding: 20px 22px; margin-bottom: 20px; color: var(--body) }
 .track { display: flex; list-style: none; margin: 16px 0 18px; padding: 0 }
 .track li { flex: 1; position: relative; font-size: 13px; color: var(--soft); padding-top: 20px }
@@ -309,10 +320,18 @@ const DOTS = {
 }
 // Numbers in the same dots, five by seven, with the unlit ones faintly there.
 const FIGURES = [[14, 17, 17, 17, 17, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 6, 8, 16, 31], [14, 17, 1, 6, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2], [31, 16, 30, 1, 1, 17, 14], [6, 8, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 2, 12]]
-const figure = (n, size = 12) => {
+const shown = new Map()
+const figure = (n, key, size = 12) => {
   const svg = (tag, props) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) e.setAttribute(k, props[k]); return e }
   const text = String(n), wide = text.length * 6 - 1, pic = svg('svg', { viewBox: `0 0 ${wide} 7`, width: wide * size, height: 7 * size, 'aria-hidden': 'true' })
-  ;[...text].forEach((d, k) => FIGURES[d].forEach((row, y) => { for (let x = 0; x < 5; x++) pic.append(svg('circle', { cx: k * 6 + x + .5, cy: y + .5, r: .43, opacity: row >> (4 - x) & 1 ? 1 : .09 })) }))
+  // A changed number turns over dot by dot, like a station board.
+  const before = shown.get(key) ?? text; shown.set(key, text)
+  const lit = (d, x, y) => FIGURES[d]?.[y] >> (4 - x) & 1 ? 1 : .09
+  ;[...text].forEach((d, k) => { for (let y = 0; y < 7; y++) for (let x = 0; x < 5; x++) {
+    const dot = svg('circle', { cx: k * 6 + x + .5, cy: y + .5, r: .43, opacity: lit(d, x, y) }), was = lit(before.padStart(text.length)[k], x, y)
+    if (before !== text && was !== lit(d, x, y)) { dot.setAttribute('class', 'flip'); dot.style.setProperty('--was', was); dot.style.animationDelay = `${(x + y) * 35}ms` }
+    pic.append(dot)
+  } })
   return pic
 }
 const was = new Map()
@@ -589,6 +608,48 @@ const team = a => {
   return { names, links, key, its, link: links.find(l => key(l) === picked.get(a.root)) ?? links[0] }
 }
 const pick = (a, l) => { picked.set(a.root, l.between.join()); draw() }
+// Folders split, largest first, until there are enough to read as a map. They
+// keep their order, so a place stays where people remember it.
+const plots = files => {
+  const split = (dir, list) => { const by = new Map(); for (const f of list) { const cut = f.indexOf('/', dir.length), to = cut < 0 ? dir : f.slice(0, cut + 1); by.set(to, [...(by.get(to) ?? []), f]) } return by }
+  let all = split('', files); const whole = new Set([''])
+  for (;;) {
+    const [dir, list] = [...all].filter(([d, l]) => !whole.has(d) && l.length > 8).sort((x, y) => y[1].length - x[1].length)[0] ?? []
+    if (!dir) break
+    const parts = split(dir, list); whole.add(dir)
+    if (all.size + parts.size - 1 > 16) continue
+    all.delete(dir); all = new Map([...all, ...parts])
+  }
+  return [...all].sort(([x], [y]) => x < y ? -1 : 1)
+}
+const land = new Map()
+const learnLand = async a => {
+  const old = land.get(a.root); if (old && Date.now() - old.at < 60000) return
+  land.set(a.root, { files: old?.files, at: Date.now() })
+  try { const { files } = await call('/api/files', { id: a.id }); if (JSON.stringify(files) !== JSON.stringify(old?.files)) { land.set(a.root, { files, at: Date.now() }); draw() } } catch { /* It asks again in a minute. */ }
+}
+const drawLand = a => {
+  learnLand(a)
+  const known = land.get(a.root)?.files
+  if (!known?.length) return null
+  const { links } = team(a), by = new Map()
+  for (const [who, list] of [['You', a.touching ?? []], ...a.people.map(p => [p.who, p.touching])]) for (const t of list) by.set(t.path, [...(by.get(t.path) ?? []), { who, names: t.names }])
+  const mustDecide = new Set(links.filter(l => l.isYours).flatMap(l => l.about.map(s => s.split('#')[0])))
+  const files = [...new Set([...known, ...by.keys()])].sort(), each = Math.max(1, Math.ceil(files.length / 700))
+  const make = (tag, props, ...kids) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) n.setAttribute(k, props[k]); n.append(...kids); return n }
+  // With dozens of folders, the ones where someone is, then the largest.
+  const all = plots(files), isHere = ([, l]) => l.some(f => by.has(f)), kept = new Set([...all].sort((x, y) => isHere(y) - isHere(x) || y[1].length - x[1].length).slice(0, 24)), some = all.filter(one => kept.has(one)), rest = all.length - some.length
+  return el('div', {}, el('p', { className: 'at small', textContent: `Where everyone is working. ${each > 1 ? `A dot is up to ${each} files` : 'A dot is a file'}, and it lights up while someone changes it.${rest ? ` ${rest} smaller folder${rest > 1 ? 's are' : ' is'} left out.` : ''}` }),
+    el('div', { className: 'land' }, ...some.map(([dir, list]) => {
+      const here = [...new Set(list.flatMap(f => (by.get(f) ?? []).map(t => t.who)))], n = Math.ceil(list.length / each), wide = Math.max(3, Math.ceil(Math.sqrt(n * 2.6))), high = Math.ceil(n / wide)
+      const pic = make('svg', { viewBox: `0 0 ${wide} ${high}`, width: wide * 10, height: high * 10, 'aria-hidden': 'true' })
+      for (let i = 0; i < n; i++) {
+        const some = list.slice(i * each, (i + 1) * each).filter(f => by.has(f)), isBoth = some.some(f => by.get(f).length > 1), isCall = some.some(f => mustDecide.has(f))
+        pic.append(make('circle', { cx: i % wide + .5, cy: Math.floor(i / wide) + .5, r: some.length ? .42 : .3, class: isCall ? 'call' : isBoth ? 'both' : some.length ? 'on' : '' }, make('title', {}, some.length ? some.map(f => `${f}\n${by.get(f).map(t => [t.who, t.names.join(', ')].filter(Boolean).join(': ')).join('\n')}`).join('\n') : list[i * each])))
+      }
+      return el('div', { className: `plot ${here.length ? 'here' : ''}` }, el('p', { className: 'cut', title: dir, textContent: dir.replace(/\/$/, '') || 'Top folder' }), pic, here.length ? el('p', { className: 'who-here cut', textContent: (here.length > 3 ? `${here.slice(0, 2).join(', ')} and ${here.length - 2} more` : here.join(', ').replace(/, ([^,]*)$/, ' and $1')) + (list.some(f => by.get(f)?.length > 1) ? ', same file' : '') }) : null)
+    })))
+}
 const drawMap = a => {
   const { names, links: all, key, link } = team(a), meets = d => all.some(l => l.between.includes(d))
   // Past ten people, or six on a phone, a map is a tangle, so those whose work meets come first. The list below has everyone.
@@ -690,7 +751,7 @@ const drawToday = () => {
   $('header h1').textContent = 'Today'; $('header p').textContent = 'What your agents have been doing'
   once('board', ['today', now, day, crowd(), shared().length, agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
     const held = document.activeElement?.closest('#board') && document.activeElement.dataset.key
-    const one = (n, text, onclick, isCall) => el(onclick ? 'button' : 'div', { className: `sum-one ${isCall ? 'call' : ''}`, onclick: onclick ?? null }, figure(n), el('span', { ariaLabel: `${n} ${text}`, textContent: text }))
+    const one = (n, text, onclick, isCall) => el(onclick ? 'button' : 'div', { className: `sum-one ${isCall ? 'call' : ''}`, onclick: onclick ?? null }, figure(n, text.split(' ')[0].replace(/s$/, '')), el('span', { ariaLabel: `${n} ${text}`, textContent: text }))
     const all = el('canvas', { className: 'day', steps: new Map(steps.map(([at, who]) => { const l = Object.values(who); return [at, [l.length, l.filter(x => x > 1).length]] })) })
     const usual = steps.length ? 'The last 12 hours. A column is ten minutes.' : 'Dots appear here as your agents work.', said = el('p', { className: 'at small', textContent: usual })
     const name = id => agents.find(a => a.id === id)?.project ?? 'a closed agent'
@@ -716,7 +777,7 @@ const drawTeam = () => {
   const teams = shared(), used = key => agents.filter(b => (b.root ?? b.path) === key).map(b => b.spent ?? { turns: 0, tokens: 0 })
   $('header h1').textContent = 'Team'; $('header p').textContent = 'How everyone’s agents are working together'
   if (editing && document.activeElement?.matches('#board input')) return
-  once('board', ['team', editing, teams.map(a => [a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path), a.direct])], () => {
+  once('board', ['team', editing, teams.map(a => [land.get(a.root)?.files?.length, a.id, a.project, a.people.map(p => [p, ago(p.at * 1000)]), a.me, a.doing, a.touching, a.links, picked.get(a.root), agents.map(b => b.status), used(a.root ?? a.path), a.direct])], () => {
     const board = $('#board'), held = document.activeElement?.closest('#board')?.contains(document.activeElement) && document.activeElement.dataset.key, order = ['people', 'clash', 'waiting', 'agreed', 'clear']
     board.replaceChildren(...teams.flatMap(a => {
       const spent = used(a.root ?? a.path), turns = spent.reduce((n, s) => n + s.turns, 0), tokens = spent.reduce((n, s) => n + s.tokens, 0)
@@ -725,7 +786,7 @@ const drawTeam = () => {
         ...(a.direct?.asking ?? []).map(one => { const say = what => act(() => call('/api/memory', { id: a.id, act: what, what: one.code }))
           return el('div', { className: 'memo yours', style: 'margin-bottom:12px' }, el('p', {}, el('span', { className: 'small', textContent: `Code ${one.code}. Check that it is the one they see.` }), `${one.who} asks to join this project’s team`),
             el('button', { className: 'solid', textContent: 'Let them in', onclick: () => say('approve') }), el('button', { className: 'plain', textContent: 'Decline', onclick: () => say('remove') })) }),
-        a.people.length ? drawMap(a) : null, drawHow(a),
+        a.people.length ? drawMap(a) : null, drawHow(a), drawLand(a),
         el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'You' }), el('br'), el('span', { className: 'small', textContent: `as ${a.me}` })), mine(a), touch(a.touching ?? []), ''),
         ...[...a.people].sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state)).map(p => {
           const own = links.find(l => l.between.includes(a.device) && l.between.includes(p.device))
