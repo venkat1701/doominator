@@ -16,12 +16,20 @@
   --ink: #f5f5f7; --body: #d2d2d8; --soft: #a0a0aa;
   --call: #3543ff; --call-deep: #1c26b8; --call-soft: #8d96ff;
   --r: 12px; --R: 20px;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
-body { margin: 0; height: 100dvh; background: var(--bg); color: var(--body); font: 15px/1.6 ui-rounded, -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden }
+body { margin: 0; height: 100dvh; background: var(--bg); color: var(--body); font: 15px/1.6 ui-rounded, -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: start; transition: background .15s }
+/* Where scrollbars take up room, as on Windows: a slim rounded bar without a track or arrows. */
+.bars ::-webkit-scrollbar { width: 12px; height: 12px }
+.bars ::-webkit-scrollbar-button { display: none }
+.bars ::-webkit-scrollbar-track { background: none }
+.bars ::-webkit-scrollbar-corner { background: none }
+.bars ::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 99px; background: #4a4a54 content-box }
+.bars ::-webkit-scrollbar-thumb:hover { background-color: #74747f }
+@supports not selector(::-webkit-scrollbar) { .bars * { scrollbar-width: thin; scrollbar-color: #4a4a54 transparent } }
 /* Rings are for finding your way by keyboard. A click never draws one. */
 :focus-visible { outline: 0 }
 .keys :focus-visible { outline: 2px solid #c9c9d2; outline-offset: 2px }
@@ -195,9 +203,9 @@ button.one { width: 100% }
 #oops[hidden] { display: none }
 
 /* A new agent */
-.new { display: flex; flex-direction: column; margin: -6px -28px -40px; min-height: calc(100% + 46px) }
+.new { display: flex; flex-direction: column; margin: -6px -28px -40px; height: calc(100% + 46px) }
 .new > div { flex: 1 0 auto; display: grid; align-content: center; justify-self: center; width: 100%; max-width: 736px; margin: auto; padding: 24px 28px }
-.new > canvas { flex: none; width: 100%; height: clamp(110px, 36vh, 420px) }
+.new > canvas { flex: 0 1 auto; width: 100%; height: clamp(110px, 36vh, 420px); min-height: 70px }
 .new label { display: block; color: var(--ink); font-size: 32px; line-height: 1.2; letter-spacing: -.015em; font-weight: 550; text-align: center; text-wrap: balance; margin-bottom: 26px }
 .new form { display: block; padding: 10px; border-radius: 26px; background: var(--raise) }
 #task { display: block; width: 100%; min-height: 104px; max-height: 40vh; padding: 10px 14px }
@@ -305,6 +313,9 @@ const dots = (name, size = 21, key) => {
 }
 const did = text => dots({ Ran: 'run', Read: 'read', Edited: 'edit', Wrote: 'edit', Searched: 'search', Told: 'told', doom: 'told' }[text.split('\n').at(-1).split(' ')[0]] ?? 'use')
 
+// A folder without the part that is the same for all of this person's.
+const short = path => path.replace(/^\\\\\?\\/, '').replace(/^(\/(Users|home)\/|[a-z]:\\Users\\)[^\\/]+/i, '~')
+
 // Dither: a dot is drawn where the picture is brighter than an ordered
 // pattern, so any shade comes out as more or fewer dots of one size.
 const ORDER = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21]
@@ -329,7 +340,9 @@ const SHADES = {
   call: (x, y, t) => Math.max(0, (x - .5) * 2) ** 1.6 * (.35 + drift(x * 3, y * 1.6, t * .5)),
 }
 const paint = c => {
-  const { shade, cell, ink } = c.dataset, size = +cell, w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2)
+  const { shade, cell, ink } = c.dataset, w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2)
+  // Whole pixels between dots, or they bunch up where the screen is scaled to 125% or 150%.
+  const size = Math.round(cell * sharp) / sharp
   if (!w || !h) return
   if (c.width !== Math.round(w * sharp) || c.height !== Math.round(h * sharp)) { c.width = Math.round(w * sharp); c.height = Math.round(h * sharp) }
   const g = c.getContext('2d'), t = performance.now() / 1000
@@ -606,7 +619,7 @@ const drawNew = () => {
   $('header h1').textContent = 'New agent'; $('header p').textContent = 'Starts right away, without a terminal'
   if (!projects) { projects = []; call('/api/projects', {}).then(r => { projects = r.projects; drawn.board = null; draw() }).catch(() => {}) }
   once('board', ['new', projects, start], () => {
-    const pick_ = el('select', { id: 'where' }, ...projects.map(p => el('option', { value: p.path, textContent: `${p.name}   ${p.path.replace(/^\/(Users|home)\/[^/]+/, '~')}` })))
+    const pick_ = el('select', { id: 'where' }, ...projects.map(p => el('option', { value: p.path, textContent: `${p.name}   ${short(p.path)}` })))
     const task = el('textarea', { id: 'task', rows: 3, placeholder: 'Add a refund button to the order page' }), go = el('button', { className: 'solid', textContent: 'Start agent', disabled: true }), busy = el('p', { className: 'small' })
     const here = agents.find(a => a.id === chosen)
     if (here && projects.some(p => p.path === (here.root ?? here.path))) pick_.value = here.root ?? here.path
@@ -661,7 +674,7 @@ const drawTeam = () => {
 
 const drawAgent = a => {
   $('header h1').textContent = a.project
-  $('header p').textContent = [a.branch, a.path.replace(/^\/(Users|home)\/[^/]+/, '~')].filter(Boolean).join(', ')
+  $('header p').textContent = [a.branch, short(a.path)].filter(Boolean).join(', ')
   $('#stop').hidden = a.status !== 'busy'; $('#close').hidden = !a.started || a.status === 'busy'
   $('#mist').className = a.status === 'busy' && !a.ask ? 'on' : 'calm'
   const waiting = sending.get(a.id)?.filter(t => !a.items.some(i => i.role === 'you' && i.text.includes(t))) ?? []
@@ -738,6 +751,9 @@ box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 $('#stop').onclick = () => act(() => call('/api/stop', { id: chosen }))
 $('#close').onclick = () => act(() => call('/api/close', { id: chosen }))
 $('#back').onclick = () => app.classList.remove('reading')
+const probe = document.body.appendChild(el('div', { style: 'position: absolute; visibility: hidden; width: 50px; height: 50px; overflow: scroll' }))
+document.documentElement.classList.toggle('bars', probe.offsetWidth > probe.clientWidth)
+probe.remove()
 const isKeys = on => document.documentElement.classList.toggle('keys', on)
 addEventListener('pointerdown', () => isKeys(false), true)
 addEventListener('keydown', e => { if (e.key === 'Tab' || (e.key.startsWith('Arrow') && !e.target.matches('input, textarea, select'))) isKeys(true) }, true)
