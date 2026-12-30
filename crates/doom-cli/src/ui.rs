@@ -489,6 +489,19 @@ impl Hub {
                 }
                 agent.orders.push(order);
             }
+            // Something for the person at a teammate's computer to decide.
+            "/api/tell" => {
+                let (to, text) = (&body["to"], &body["text"]);
+                if [to, text]
+                    .map(|one| one.as_str().unwrap_or_default().trim())
+                    .contains(&"")
+                {
+                    return (400, json!({ "error": "write something first" }));
+                }
+                agent
+                    .orders
+                    .push(json!({ "kind": "tell", "to": to, "text": text }));
+            }
             "/api/memory" => {
                 let act = body["act"].as_str().unwrap_or_default();
                 let what = body["what"].as_str().unwrap_or_default().trim();

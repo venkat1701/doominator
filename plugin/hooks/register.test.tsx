@@ -501,6 +501,15 @@ test('the page sees what an agent is doing and can give it work', async ($, on) 
   ])
 })
 
+test('the page can put a choice to the person at another computer', async ($, on) => {
+  const ran = machine(on, [], [])
+  page(on, { '/orders': [{ orders: [{ kind: 'tell', to: 'Arjun', text: 'Combine both?' }] }] })
+  await start($)
+  const said = () => ran.find(command => command.includes('say'))
+  await settled(() => !!said())
+  expect(said()?.slice(1)).toEqual(['say', '--to=Arjun', '--text=Combine both?', '--', 'people'])
+})
+
 test('Claude hears once, before writing, that a teammate is changing a file', async ($, on) => {
   const now = TEAM('adapt', 'clear')
   machine(on, [], [], [], { now: { ...now, todo: [] } })

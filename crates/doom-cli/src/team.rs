@@ -80,11 +80,19 @@ struct Report {
     touching: Vec<Touch>,
     /// Whether the remote could be reached.
     fresh: bool,
+    /// This person's work against the main line, if the project has one.
+    main: Option<Main>,
     people: Vec<Person>,
     /// Every two people whose work meets, or did.
     links: Vec<Link>,
     memory: Vec<Memo>,
     todo: Vec<Todo>,
+}
+
+#[derive(Serialize)]
+struct Main {
+    branch: String,
+    clashes: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -95,6 +103,8 @@ struct Person {
     doing: Option<String>,
     touching: Vec<Touch>,
     clashes: Vec<String>,
+    /// What clashes between their work and the main line.
+    main: Vec<String>,
     /// `clear`, `clash`, `waiting`, `agreed` or `people`.
     state: &'static str,
     plan: Option<String>,
@@ -189,6 +199,7 @@ pub struct Space {
 struct View {
     mine: Snapshot,
     touching: Vec<Touch>,
+    main: Option<Main>,
     peers: Vec<Peer>,
     /// What clashes between two teammates.
     others: Vec<(DeviceId, DeviceId, BTreeSet<String>)>,
@@ -202,6 +213,7 @@ struct Peer {
     /// What clashes, as `path#name`, or just the path when only Git objects.
     about: BTreeSet<String>,
     lines: Vec<String>,
+    main: Vec<String>,
     doing: Option<String>,
     read: Vec<String>,
     touching: Vec<Touch>,
@@ -978,6 +990,19 @@ impl Space {
             let name = format!("refs/remotes/{name}");
             refs.iter().find(|one| one.name == name)
         });
+        let trunk = main.and_then(|one| {
+            let commit = one.commit.clone();
+            let tree = self.repo.tree_of(&commit).ok()?;
+            Some(Snapshot::new(commit.clone(), tree, Some(commit)))
+        });
+        // `origin/HEAD` only points at the branch people know by name.
+        let trunk_name = main.map(|main| {
+            let same = refs.iter().find(|one| {
+                one.commit == main.commit && MAIN[1..].iter().any(|n| one.name.ends_with(n))
+            });
+            let name = &same.unwrap_or(main).name;
+            name.trim_start_matches("refs/remotes/").to_owned()
+        });
         let main = main.map(|one| one.commit.as_str());
         let team: Vec<_> = devices(refs, "work")
             .filter(|(device, team)| *device != self.me() && is_recent(team))
@@ -1004,20 +1029,37 @@ impl Space {
         let mut met = vec![];
         for (at, (one, _, a, first)) in latest.iter().enumerate() {
             for (two, _, b, second) in &latest[at + 1..] {
-                let id = format!("{} {} {} {}", a.parent, a.tree, b.parent, b.tree);
+                let id = format!(
+                    "{} {} {} {} {}",
+                    main.unwrap_or_default(),
+                    a.parent,
+                    a.tree,
+                    b.parent,
+                    b.tree
+                );
                 if !known.contains_key(&id) {
                     meetings.push((first, second));
                 }
                 met.push((id, *one, *two, first, second));
             }
         }
+        if let Some(trunk) = &trunk {
+            meetings.push((&mine, trunk));
+            meetings.extend(team.iter().map(|(.., theirs)| (theirs, trunk)));
+        }
         all.prepare(&meetings, main);
+        let with_main = |side: &Snapshot| {
+            let found = trunk.as_ref().map(|trunk| all.find(side, trunk));
+            found.map_or_else(Vec::new, |found| {
+                found.map_or_else(|_| vec![], |(found, conflicts)| told(&found, &conflicts))
+            })
+        };
         let mut others = vec![];
         let mut now = BTreeMap::new();
         for (id, one, two, first, second) in met {
             let about = match known.remove(&id) {
                 Some(about) => about,
-                None => match all.find(first, second) {
+                None => match all.between(first, second, main) {
                     Ok((found, conflicts)) => about(&found, conflicts),
                     Err(_) => continue,
                 },
@@ -1030,17 +1072,11 @@ impl Space {
         let mut peers = vec![];
         for (device, who, team, theirs) in &team {
             // One teammate on an unrelated history must not hide the others.
-            let Ok((mut found, conflicts)) = all.find(&mine, theirs) else {
+            let Ok((mut found, conflicts)) = all.between(&mine, theirs, main) else {
                 continue;
             };
             found.retain(|c| c.level == Level::Clash);
-            let mut lines: Vec<String> = found.iter().map(|c| plain(&line(c), 500)).collect();
-            for file in &conflicts {
-                if !found.iter().any(|c| c.path == *file) {
-                    let file = plain(file, 300);
-                    lines.push(format!("{file}: Git cannot merge your edits"));
-                }
-            }
+            let lines = told(&found, &conflicts);
             let about = about(&found, conflicts);
             peers.push(Peer {
                 device: *device,
@@ -1049,6 +1085,7 @@ impl Space {
                 found,
                 about,
                 lines,
+                main: with_main(theirs),
                 doing: task(&team.note),
                 read: read(&team.note),
                 touching: with_names(Self::touched(&all, main, theirs), also(&team.note)),
@@ -1063,6 +1100,10 @@ impl Space {
         }
         Ok(View {
             touching: with_names(Self::touched(&all, main, &mine), self.also()?),
+            main: trunk_name.map(|branch| Main {
+                branch,
+                clashes: with_main(&mine),
+            }),
             mine,
             peers,
             others,
@@ -1178,6 +1219,7 @@ impl Space {
                 doing: peer.doing.clone(),
                 touching: peer.touching.clone(),
                 clashes: peer.lines.clone(),
+                main: peer.main.clone(),
                 state,
                 plan,
                 said: said[said.len().saturating_sub(4)..].to_vec(),
@@ -1226,6 +1268,7 @@ impl Space {
             },
             doing: self.doing(),
             touching: view.touching,
+            main: view.main,
             fresh,
             people,
             todo,
@@ -1586,6 +1629,18 @@ impl Space {
         }
         ("clash", None)
     }
+}
+
+/// What clashes, one line each.
+fn told(found: &[Clash], conflicts: &[String]) -> Vec<String> {
+    let found = || found.iter().filter(|c| c.level == Level::Clash);
+    let named = found().map(|c| plain(&line(c), 500));
+    // A named clash already explains why Git cannot merge that file.
+    let files = conflicts
+        .iter()
+        .filter(|file| !found().any(|c| c.path == **file))
+        .map(|file| format!("{}: Git cannot merge your edits", plain(file, 300)));
+    named.chain(files).collect()
 }
 
 /// What clashes, as `path#name`, or just the path when only Git objects.

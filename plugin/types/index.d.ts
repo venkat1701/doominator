@@ -57,6 +57,8 @@ export type Team = {
   fresh: boolean
   /** A file that changes each time a teammate's work arrives directly. */
   arrived?: { file: string; mark: string } | null
+  /** This person's work against the main line. */
+  main?: { branch: string; clashes: string[] } | null
   /** Set when teammates' computers connect to each other directly. */
   direct?: {
     online: boolean
@@ -71,6 +73,8 @@ export type Team = {
     doing: string | null
     touching: Touch[]
     clashes: string[]
+    /** Between their work and the main line. */
+    main?: string[]
     state: 'clear' | 'clash' | 'waiting' | 'agreed' | 'people'
     plan: string | null
     said: string[]
