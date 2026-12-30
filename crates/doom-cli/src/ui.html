@@ -151,20 +151,19 @@ textarea::placeholder { color: var(--soft) }
 #board h2 { margin: 26px 0 10px }
 #board h2:first-child { margin-top: 8px }
 .one { background: var(--raise); border-radius: var(--r); margin-top: 6px; color: var(--body) }
-.one { width: 100%; display: grid; grid-template-columns: 32px minmax(90px, .7fr) minmax(0, 1.6fr) minmax(0, 1.3fr) minmax(0, 1fr); gap: 4px 20px; align-items: center; padding: 15px 18px }
-.one.me { background: none; padding-block: 8px }
+.one { width: 100%; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 14px 18px; align-items: center; padding: 18px 20px 20px }
+.one > .task, .one > .none, .one > .slot, .one > .touch, .one > .share { grid-column: 2 / -1 }
+.one .with { font-size: 13px; color: var(--soft) }
+.one .task { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
+.one .slot { display: block } .one .slot .link { margin-top: 6px }
+.touch { display: grid; gap: 9px } .touch > div { display: grid; grid-template-columns: minmax(0, 270px) minmax(0, 1fr); gap: 6px 18px; align-items: baseline } .touch p.small { overflow-wrap: anywhere } .files { display: flex; flex-wrap: wrap; gap: 6px } .files code { background: var(--panel); overflow-wrap: anywhere }
 button.one:hover { background: var(--lift) }
 .one svg { color: var(--soft) }
 .one.waiting svg, .one.clash svg { color: var(--ink) }
 .one.people svg, .one.people .with { color: var(--call-soft) }
 .one .task { color: var(--ink) }
 .one .none { color: var(--soft) }
-.one .file { display: block; font-size: 13px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.one .file code { background: var(--panel); margin-inline-end: 8px }
-.one.me .file code { background: var(--raise) }
 .one .plain { background: var(--lift); margin-top: 6px }
-.one .share { grid-column: 3 / -1 }
-.one .share ~ .touch { display: none }
 .share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
 .share .plain, .share .solid { margin: 0 !important }
 .share input { flex: 1; min-width: 180px; font: inherit; color: var(--ink); background: var(--raise); border: 0; border-radius: 99px; padding: 8px 16px }
@@ -291,7 +290,7 @@ aside > h2 { padding: 0 14px 12px }
   #app.clashing:not(.board) aside:not([hidden]) { grid-column: 1; padding: 0 8px 8px } #app:not(.reading) aside:not([hidden]) { display: none !important }
   #app:not(.reading) main { display: none } #app.reading nav { display: none }
   header, footer, #log, #board { padding-inline: 16px } #app.board { grid-template-columns: minmax(0, 1fr) }
-  .one { grid-template-columns: 32px minmax(0, 1fr) auto } .one > .task, .one > .none, .one .slot, .one .share, .one .touch { grid-column: 2 / -1 } .one .with { grid-row: 1; grid-column: 3 } .who p { max-width: 112px } .map { height: 440px } .tie.people b { display: none } .memo.yours p { flex-basis: 100% } .how { padding: 18px } .track li { font-size: 12px } .talk p { max-width: 92% } textarea { font-size: 16px } .agent { padding-block: 14px }
+  .one { padding: 15px 14px 16px } .touch > div { grid-template-columns: minmax(0, 1fr) } .one > .task, .one > .none, .one > .slot, .one > .touch, .one > .share { grid-column: 1 / -1 } .who p { max-width: 112px } .map { height: 440px } .tie.people b { display: none } .memo.yours p { flex-basis: 100% } .how { padding: 18px } .track li { font-size: 12px } .talk p { max-width: 92% } textarea { font-size: 16px } .agent { padding-block: 14px }
   #ask { grid-template-columns: 1fr } #ask > svg { display: none }
   #empty { grid-template-columns: minmax(0, 1fr); gap: 30px; align-content: center } #empty canvas { order: -1; max-width: 300px }
 }
@@ -650,10 +649,14 @@ const drawList = () => {
 const shared = () => [...new Map(agents.filter(a => a.people).map(a => [a.root ?? a.path, a])).values()]
 const crowd = () => { const n = new Set(shared().flatMap(a => a.people.map(p => p.who))).size; return n === 1 ? '1 teammate' : `${n} teammates` }
 const callers = () => shared().reduce((n, a) => n + (a.direct?.asking.length ?? 0), 0)
+const count = list => list.length === 1 ? '1 file changed' : list.length ? `${list.length} files changed` : 'Nothing changed'
 const WITH = { people: 'You both decide', clash: 'Clash, being looked at', waiting: 'Agents are talking', agreed: 'Agents agreed', clear: 'Clear' }
 const touch = list => {
-  return el('span', { className: 'touch' }, ...list.slice(0, 2).map(t => el('span', { className: 'file', title: [t.path, ...t.names].join('\n') }, el('code', { textContent: t.path.split('/').at(-1) }), t.names.join(', '))),
-    list.length > 2 ? el('span', { className: 'small', textContent: `and ${list.length - 2} more file${list.length > 3 ? 's' : ''}` }) : list.length ? '' : el('span', { className: 'none', textContent: 'No changes yet' }))
+  if (!list.length) return null
+  const cut = t => t.path.lastIndexOf('/') + 1, most = 24
+  return el('div', { className: 'touch' }, ...[...Map.groupBy(list.slice(0, most), t => t.path.slice(0, cut(t)))].sort((x, y) => y[1].length - x[1].length).map(([dir, files]) =>
+    el('div', {}, el('p', { className: 'small', textContent: dir.replace(/\/$/, '') || 'Top folder' }), el('p', { className: 'files' }, ...files.map(t => el('code', { title: t.names.join(', '), textContent: t.path.slice(cut(t)) }))))),
+    list.length > most ? el('p', { className: 'small', textContent: `and ${list.length - most} more files` }) : '')
 }
 let editing = null
 const mine = a => {
@@ -665,7 +668,7 @@ const mine = a => {
     return el('form', { className: 'share', style: 'background:none;padding:0', onsubmit: async e => { e.preventDefault(); if (box.value.trim() && await tell({ text: box.value })) done() }, onkeydown: e => { if (e.key === 'Escape') done() } },
       box, el('button', { className: 'solid', textContent: 'Save' }), el('button', { className: 'plain', type: 'button', textContent: 'Cancel', onclick: done }))
   }
-  return el('span', { className: 'slot' }, el('span', { className: d.text && !d.hidden ? 'task' : 'none', textContent: d.hidden ? 'Hidden from your team' : d.text ?? (d.held ? 'Kept private: it looked like it held a password or key' : 'Shows up with your next task') }), el('br'),
+  return el('span', { className: 'slot' }, el('span', { className: d.text && !d.hidden ? 'task' : 'none', textContent: d.hidden ? 'Hidden from your team' : d.text ?? (d.held ? 'Kept private: it looked like it held a password or key' : 'Shows up with your next task') }),
     el('button', { className: 'link', textContent: 'Edit', onclick: () => { editing = a.id; drawn.board = null; draw() } }),
     el('button', { className: 'link', textContent: d.hidden ? 'Show my tasks' : 'Hide my tasks', onclick: () => tell({ hide: !d.hidden }) }))
 }
@@ -673,8 +676,10 @@ const ORDERED = ['people', 'clash', 'waiting', 'agreed', 'written', 'settled']
 const TIE = { clash: 'Spotted', waiting: 'Talking', agreed: 'Agreed', written: 'Written', settled: 'Settled' }
 const picked = new Map()
 // Everything the Team view says about two agents needs their names.
+// The same name as yours is most likely you, on another computer.
+const label = (a, p) => p.who === a.me ? `${p.who}, other computer` : p.who
 const team = a => {
-  const names = new Map([[a.device, 'You'], ...a.people.map(p => [p.device, p.who])])
+  const names = new Map([[a.device, 'You'], ...a.people.map(p => [p.device, label(a, p)])])
   const links = (a.links ?? []).filter(l => l.between.every(d => names.has(d))).map(l => ({ ...l, isYours: l.state === 'people' && l.between.includes(a.device) })).sort((x, y) => y.isYours - x.isYours || ORDERED.indexOf(x.state) - ORDERED.indexOf(y.state) || y.between.includes(a.device) - x.between.includes(a.device))
   const key = l => l.between.join(), its = d => d === a.device ? 'Your agent' : `${names.get(d)}’s agent`
   return { names, links, key, its, link: links.find(l => key(l) === picked.get(a.root)) ?? links[0] }
@@ -709,9 +714,9 @@ const drawLand = a => {
   const mustDecide = new Set(links.filter(l => l.isYours).flatMap(l => l.about.map(s => s.split('#')[0])))
   const files = [...new Set([...known, ...by.keys()])].sort(), each = Math.max(1, Math.ceil(files.length / 700))
   const make = (tag, props, ...kids) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) n.setAttribute(k, props[k]); n.append(...kids); return n }
-  // With dozens of folders, the ones where someone is, then the largest.
-  const all = plots(files), isHere = ([, l]) => l.some(f => by.has(f)), kept = new Set([...all].sort((x, y) => isHere(y) - isHere(x) || y[1].length - x[1].length).slice(0, 24)), some = all.filter(one => kept.has(one)), rest = all.length - some.length
-  return el('div', {}, el('p', { className: 'at small', textContent: `Where everyone is working. ${each > 1 ? `A dot is up to ${each} files` : 'A dot is a file'}, and it lights up while someone changes it.${rest ? ` ${rest} smaller folder${rest > 1 ? 's are' : ' is'} left out.` : ''}` }),
+  const all = plots(files), some = all.filter(([, l]) => l.some(f => by.has(f))).slice(0, 24), rest = all.length - some.length
+  if (!some.length) return null
+  return el('div', {}, el('p', { className: 'at small', textContent: `Where everyone is working. ${each > 1 ? `A dot is up to ${each} files` : 'A dot is a file'}, and it lights up while someone changes it.${rest ? ` Nobody is in the other ${rest > 1 ? `${rest} folders` : 'folder'}.` : ''}` }),
     el('div', { className: 'land' }, ...some.map(([dir, list]) => {
       const here = [...new Set(list.flatMap(f => (by.get(f) ?? []).map(t => t.who)))], n = Math.ceil(list.length / each), wide = Math.max(3, Math.ceil(Math.sqrt(n * 2.6))), high = Math.ceil(n / wide)
       const pic = make('svg', { viewBox: `0 0 ${wide} ${high}`, width: wide * 10, height: high * 10, 'aria-hidden': 'true' })
@@ -860,16 +865,17 @@ const drawTeam = () => {
         ...(a.direct?.asking ?? []).map(one => { const say = what => act(() => call('/api/memory', { id: a.id, act: what, what: one.code }))
           return el('div', { className: 'memo yours', style: 'margin-bottom:12px' }, el('p', {}, el('span', { className: 'small', textContent: `Code ${one.code}. Check that it is the one they see.` }), `${one.who} asks to join this project’s team`),
             el('button', { className: 'solid', textContent: 'Let them in', onclick: () => say('approve') }), el('button', { className: 'plain', textContent: 'Decline', onclick: () => say('remove') })) }),
-        ...branchCards(a), a.people.length ? drawMap(a) : null, drawHow(a), drawLand(a),
-        el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'You' }), el('br'), el('span', { className: 'small', textContent: `as ${a.me}` })), mine(a), touch(a.touching ?? []), ''),
+        ...branchCards(a), links.length ? drawMap(a) : null, links.length ? drawHow(a) : null,
+        el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'You' }), el('br'), el('span', { className: 'small', textContent: `${a.me}, this computer` })), el('span', { className: 'with', textContent: count(a.touching ?? []) }), mine(a), touch(a.touching ?? [])),
         ...[...a.people].sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state)).map(p => {
           const own = links.find(l => l.between.includes(a.device) && l.between.includes(p.device))
           const row = el(own ? 'button' : 'div', { className: `one ${p.state}`, onclick: own ? () => { pick(a, own); $('#board').scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' }) } : null }, dots(p.state === 'people' ? 'ask' : p.state === 'clear' ? 'idle' : 'pair', 32),
-            el('span', {}, el('span', { className: 'name', textContent: p.who }), el('br'), el('span', { className: 'small', textContent: (a.direct && !a.direct.people[p.device]?.online ? 'Away, last change ' : '') + (ago(p.at * 1000) === 'now' ? 'just now' : `${ago(p.at * 1000)} ago`) })),
-            el('span', { className: p.doing ? 'task' : 'none', textContent: p.doing ?? 'No task shared' }), touch(p.touching ?? []), el('span', { className: 'with', textContent: WITH[p.state] }))
+            el('span', {}, el('span', { className: 'name', textContent: label(a, p) }), el('br'), el('span', { className: 'small', textContent: (!a.direct ? 'Last change ' : a.direct.people[p.device]?.online ? 'Connected, last change ' : 'Away, last change ') + (ago(p.at * 1000) === 'now' ? 'just now' : `${ago(p.at * 1000)} ago`) })),
+            el('span', { className: 'with', textContent: p.state === 'clear' ? count(p.touching ?? []) : WITH[p.state] }), el('span', { className: p.doing ? 'task' : 'none', title: p.doing ?? '', textContent: p.doing ?? 'No task shared' }), touch(p.touching ?? []))
           if (own) { row.setAttribute('aria-pressed', own === link); row.dataset.key = `row ${key(own)}` }
           return row
         }),
+        a.people.length > 1 ? drawLand(a) : null,
         a.people.length ? null : el('p', { className: 'small', textContent: a.direct ? 'Nobody else is in yet. To invite someone, type /doom invite in Claude Code.' : 'Nobody else has joined this project yet.' }),
         el('p', { className: 'small spent', textContent: turns ? `Doominator started ${turns} turn${turns > 1 ? 's' : ''} here to settle things, using ${tokens.toLocaleString()} tokens.` : 'Doominator has used no tokens here.' })].filter(Boolean)
     }))
