@@ -46,7 +46,7 @@ const PLACE_SECONDS: i64 = 3 * 86_400;
 /// How many worktrees are looked at besides the main copy, the latest first.
 const MOST_PLACES: usize = 4;
 /// The project's main line: the first of these that exists.
-const MAIN: [&str; 3] = ["origin/HEAD", "origin/main", "origin/master"];
+pub const MAIN: [&str; 3] = ["origin/HEAD", "origin/main", "origin/master"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Word {

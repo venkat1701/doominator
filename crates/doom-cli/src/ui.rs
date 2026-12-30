@@ -7,7 +7,7 @@
 //! news arrives at once and nothing polls quickly.
 
 use crate::git::Error;
-use crate::{launch, own, system};
+use crate::{cache, launch, own, system};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -49,6 +49,8 @@ struct Ask {
     is_shown: bool,
 }
 
+type Day = BTreeMap<u64, BTreeMap<String, u8>>;
+
 #[derive(Default)]
 struct State {
     version: u64,
@@ -57,8 +59,9 @@ struct State {
     own_at: Option<Instant>,
     agents: BTreeMap<String, Agent>,
     /// For each ten minutes, who worked (1) and who waited for the person (2).
-    /// Only kept while the page's server runs.
-    day: BTreeMap<u64, BTreeMap<String, u8>>,
+    day: Day,
+    /// Where the day is kept, so that opening the page again still shows it.
+    kept: Option<PathBuf>,
 }
 
 impl State {
@@ -90,6 +93,11 @@ impl State {
                 is_new = true;
             }
         }
+        if is_new && let Some(path) = &self.kept {
+            let day = serde_json::to_vec(&self.day).expect("plain data always encodes");
+            // Losing this costs a few dots, so a full disk stops nothing.
+            let _ = cache::save(path, &day);
+        }
         is_new
     }
 }
@@ -111,6 +119,15 @@ pub fn serve(no_open: bool) -> Result<ExitCode, Error> {
         return Ok(ExitCode::SUCCESS);
     }
     let hub = Arc::new(Hub::default());
+    {
+        let path = dir.join("day.json");
+        let mut state = hub.lock();
+        state.day = std::fs::read(&path)
+            .ok()
+            .and_then(|day| serde_json::from_slice(&day).ok())
+            .unwrap_or_default();
+        state.kept = Some(path);
+    }
     #[cfg(unix)]
     listen(&dir.join("ui.sock"), &hub)?;
     let page = Server::http(("127.0.0.1", PORT))

@@ -3,10 +3,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 
-import type { Memo, Spent, Team } from '../types'
+import type { Memo, Person, Spent, Team } from '../types'
 
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
   shape: 'team-4',
+})
+
+const people = atom({ plugin: 'doom', key: 'people' } as const, [] as Person[], {
+  shape: 'people-1',
 })
 
 const own = atom({ plugin: 'doom', key: 'own' } as const, [] as Memo[], {
@@ -197,7 +201,7 @@ export const step = (tool: string, input: Record<string, unknown>) => {
   switch (tool) {
     case 'Bash':
       // Where it ran says little here; what it ran is the point.
-      return `Ran ${firstLine(String(input.command ?? '').replace(/^cd [^&;\n]+&& */, ''))}`
+      return `Ran ${firstLine(String(input.command ?? '').replace(/^cd [^&;\n]+(&&|;) */, ''))}`
     case 'Read':
       return `Read ${nameOf(input.file_path)}`
     case 'Edit':
@@ -212,8 +216,19 @@ export const step = (tool: string, input: Record<string, unknown>) => {
       return `Searched for ${firstLine(input.pattern)}`
     case 'mcp__doom__say':
       return `Told ${firstLine(input.to)}'s agent: ${firstLine(input.text)}`
+    case 'Skill':
+      return `Loaded the ${firstLine(input.skill)} skill`
+    case 'Agent':
+    case 'Task':
+      return `Started a helper: ${firstLine(input.description)}`
+    case 'WebSearch':
+      return `Searched the web for ${firstLine(input.query)}`
+    case 'WebFetch':
+      return `Read ${firstLine(input.url)}`
+    case 'ToolSearch':
+      return 'Looked for a tool'
     default:
-      return `Used ${tool.replace(/^mcp__/, '').replaceAll('__', ' ')}`
+      return `Used ${tool.replace(/^mcp__/, '').replaceAll('__', ': ').replaceAll(/[-_]/g, ' ')}`
   }
 }
 
@@ -297,6 +312,10 @@ async function report($: EngineInterface) {
     items: items(await $.session.messages()),
     me: now?.me ?? null,
     people: now?.people ?? null,
+    // Clashes with branches of people who are not connected.
+    branches: (await read($, people))
+      .filter(one => one.state === 'clash' && !one.isConnected)
+      .map(({ branch, who, lines }) => ({ branch, who, lines: lines.slice(0, 100) })),
     direct: now?.direct ?? null,
     root: now?.root ?? null,
     device: now?.device ?? null,

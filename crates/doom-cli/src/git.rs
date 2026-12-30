@@ -267,7 +267,10 @@ impl Repo {
         for (how, paths) in [("--force-remove", gone), ("--replace", there)] {
             if !paths.is_empty() {
                 let paths = paths.iter().fold(String::new(), |all, p| all + p + "\0");
-                let args = ["update-index", "--add", "--remove", how, "-z", "--stdin"];
+                // Line endings from Windows are not an edit, whatever this
+                // Git is set to. A file kept with them stays as it is.
+                let args = ["-c", "core.autocrlf=input", "update-index", "--add"];
+                let args = [&args[..], &["--remove", how, "-z", "--stdin"]].concat();
                 feed(&mut git(&args), paths.as_bytes())?;
             }
         }
