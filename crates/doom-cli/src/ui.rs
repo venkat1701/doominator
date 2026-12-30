@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -29,6 +29,8 @@ const OWN_EVERY: Duration = Duration::from_secs(5);
 /// The page draws the last twelve hours, one column for every ten minutes.
 const STEP: u64 = 600;
 const STEPS: u64 = 72;
+/// Past this many the map of a project shows only a part of it.
+const MOST_FILES: usize = 50_000;
 const MAX_BODY: u64 = 4 * 1024 * 1024;
 
 #[derive(Default)]
@@ -445,6 +447,15 @@ impl Hub {
             return (404, json!({ "error": "that session has closed" }));
         };
         match url.as_str() {
+            "/api/files" => {
+                let root = ["root", "path"].map(|key| agent.report[key].as_str());
+                let root = root.into_iter().flatten().next().map(str::to_owned);
+                drop(state);
+                return (
+                    200,
+                    json!({ "files": root.map_or(vec![], |root| files(&root)) }),
+                );
+            }
             "/api/send" => {
                 let text = body["text"].as_str().unwrap_or_default().trim();
                 if text.is_empty() {
@@ -488,6 +499,22 @@ impl Hub {
         this.touch(&mut state);
         (200, json!({}))
     }
+}
+
+/// The files Git tracks in a project, for the map of it. They stay on this
+/// computer: only the page asks.
+fn files(root: &str) -> Vec<String> {
+    let out = Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output();
+    let names = out.map(|out| out.stdout).unwrap_or_default();
+    String::from_utf8_lossy(&names)
+        .split_terminator('\0')
+        .take(MOST_FILES)
+        .map(str::to_owned)
+        .collect()
 }
 
 fn answer(mut request: Request, reply: impl FnOnce(&mut Request) -> Reply) {
