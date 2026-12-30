@@ -175,6 +175,9 @@ enum Task {
         /// A file that session has open in its conversation.
         #[arg(long, hide = true, requires = "by")]
         read: Vec<PathBuf>,
+        /// A file or folder where that session works, perhaps in another worktree.
+        #[arg(long, hide = true)]
+        at: Vec<PathBuf>,
     },
     /// Send a teammate's agent a message about code you both touch.
     Say {
@@ -306,7 +309,8 @@ fn run(task: Task) -> Result<ExitCode, Error> {
             json,
             by,
             read,
-        } => done(team::sync(local, json, by.map(|by| (by, read)))?),
+            at,
+        } => done(team::sync(local, json, by.map(|by| (by, read)), &at)?),
         Task::Say {
             act,
             to,

@@ -611,3 +611,149 @@ fn the_agent_that_has_read_more_of_the_code_leads() {
         assert_eq!(shared(), (false, false));
     }
 }
+
+/// The paths one side is seen to touch, the way a teammate sees them.
+fn touched(by: &Path) -> Vec<String> {
+    let seen = sync(by)["people"][0]["touching"].clone();
+    let seen = seen.as_array().unwrap().iter();
+    seen.map(|t| t["path"].as_str().unwrap().into()).collect()
+}
+
+/// Another working copy of Maya's project, beside it, on its own branch.
+fn beside(t: &Team, name: &str) -> PathBuf {
+    let path = t.maya.parent().unwrap().join(name);
+    let at = path.to_str().unwrap();
+    git(&t.maya, &["worktree", "add", "-q", "-b", name, at, "main"]);
+    path
+}
+
+#[test]
+fn work_in_another_worktree_is_seen_and_clashes() {
+    let t = team();
+    let side = beside(&t, "side");
+    write(
+        &side,
+        "auth.py",
+        &AUTH.replace("return user", "return user.id"),
+    );
+    // Nobody works there yet, so it stays out of the picture.
+    sync(&t.maya);
+    assert_eq!(touched(&t.arjun), Vec::<String>::new());
+    // The session was opened in the main copy and goes to the other one.
+    let at = format!("--at={}", side.join("auth.py").display());
+    let mine = serde_json::from_str::<serde_json::Value>(&doom(&t.maya, &["sync", "--json", &at]));
+    assert_eq!(mine.unwrap()["touching"][0]["path"], "auth.py");
+    assert_eq!(touched(&t.arjun), ["auth.py"]);
+    write(
+        &t.arjun,
+        "auth.py",
+        &AUTH.replace("return user", "return user.name"),
+    );
+    sync(&t.arjun);
+    assert_eq!(sync(&t.maya)["people"][0]["state"], "clash");
+    // Later syncs remember where the work is.
+    sync(&t.maya);
+    assert_eq!(touched(&t.arjun), ["auth.py"]);
+}
+
+#[test]
+fn work_in_several_worktrees_is_shared_together() {
+    let t = team();
+    let (one, two) = (beside(&t, "one"), beside(&t, "two"));
+    write(&one, "device.py", DEVICE);
+    write(&two, "Orders.java", "class Orders { void close() {} }\n");
+    git(&two, &["add", "."]);
+    git(&two, &["commit", "-qm", "orders"]);
+    write(&t.maya, "page.py", "def page():\n    return 1\n");
+    let at = [&one, &two].map(|dir| format!("--at={}", dir.display()));
+    doom(&t.maya, &["sync", "--json", &at[0], &at[1]]);
+    assert_eq!(touched(&t.arjun), ["Orders.java", "device.py", "page.py"]);
+    // A worktree that is gone, or a path that never was, changes nothing.
+    git(
+        &t.maya,
+        &["worktree", "remove", "--force", one.to_str().unwrap()],
+    );
+    doom(
+        &t.maya,
+        &["sync", "--json", "--at=/no/such/place", "--at=../x"],
+    );
+    assert_eq!(touched(&t.arjun), ["Orders.java", "page.py"]);
+}
+
+#[test]
+fn other_tracked_files_are_seen_by_name_only() {
+    let t = team();
+    write(&t.maya, "guide.md", "old\n");
+    git(&t.maya, &["add", "guide.md"]);
+    git(&t.maya, &["commit", "-qm", "guide"]);
+    git(&t.maya, &["push", "-q", "origin", "main"]);
+    git(&t.arjun, &["pull", "-q"]);
+    write(&t.maya, "guide.md", "a private draft\n");
+    write(&t.maya, "diary.md", "never added to Git\n");
+    sync(&t.maya);
+    assert_eq!(touched(&t.arjun), ["guide.md"]);
+    let refs = git(
+        &t.remote,
+        &["for-each-ref", "--format=%(refname)", "refs/doom/work"],
+    );
+    for name in refs.lines() {
+        let there = git(&t.remote, &["show", &format!("{name}:guide.md")]);
+        assert_eq!(there, "old\n");
+    }
+    doom(&t.maya, &["doing", "--hide"]);
+    sync(&t.maya);
+    assert_eq!(touched(&t.arjun), Vec::<String>::new());
+}
+
+#[test]
+fn a_session_opened_inside_a_worktree_uses_the_projects_connection() {
+    let t = team();
+    let side = beside(&t, "side");
+    write(
+        &side,
+        "auth.py",
+        &AUTH.replace("return user", "return user.id"),
+    );
+    let mine = sync(&side);
+    assert_eq!(mine["me"], "Maya");
+    assert_eq!(touched(&t.arjun), ["auth.py"]);
+    assert!(doom(&side, &["join", "--through-git"]).contains("Already"));
+}
+
+#[test]
+fn worktrees_that_disagree_or_started_later_are_still_shared() {
+    let t = team();
+    // Someone else's merged work reaches one worktree before the main copy.
+    write(&t.arjun, "device.py", DEVICE);
+    git(&t.arjun, &["add", "."]);
+    git(&t.arjun, &["commit", "-qm", "device"]);
+    git(&t.arjun, &["push", "-q", "origin", "main"]);
+    git(&t.maya, &["fetch", "-q"]);
+    let side = beside(&t, "side");
+    git(&side, &["reset", "-q", "--hard", "origin/main"]);
+    write(
+        &t.maya,
+        "auth.py",
+        &AUTH.replace("return user", "return user.id"),
+    );
+    write(
+        &side,
+        "auth.py",
+        &AUTH.replace("return user", "return user.key"),
+    );
+    doom(
+        &t.maya,
+        &["sync", "--json", &format!("--at={}", side.display())],
+    );
+    // Only Maya's own change, not what was merged already.
+    assert_eq!(touched(&t.arjun), ["auth.py"]);
+    let sent = || {
+        git(
+            &t.remote,
+            &["for-each-ref", "--format=%(objectname)", "refs/doom/work"],
+        )
+    };
+    let before = sent();
+    sync(&t.maya);
+    assert_eq!(sent(), before, "nothing changed, so nothing is sent");
+}
