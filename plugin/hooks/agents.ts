@@ -195,20 +195,63 @@ export const step = (tool: string, input: Record<string, unknown>) => {
   }
 }
 
+// In the conversation, a command is named by what Claude said it is for. A
+// permission question still shows the command itself.
+export const told = (tool: string, input: Record<string, unknown>) => {
+  const why = tool === 'Bash' ? firstLine(input.description).trim() : ''
+  return why ? `${why}\n${step(tool, input)}` : step(tool, input)
+}
+
+const inTag = (text: string, tag: string) =>
+  text.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1]?.trim()
+
+// Claude Code writes notices, summaries and skills into the conversation as if
+// the person had typed them. Here they are one quiet line each.
+export const heard = (raw: string): Item[] => {
+  const line = (text: string): Item => ({ role: 'step', text: firstLine(text) })
+  const text = raw
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+    .replace(/<local-command-(\w+)>[\s\S]*?<\/local-command-\1>/g, '')
+    .trim()
+  if (text.startsWith('This session is being continued from a previous')) {
+    return [line('Summed up the conversation so far')]
+  }
+  if (/^(Base directory for this skill:|Skill \/\S+ was loaded)/.test(text)) {
+    return [line('Loaded a skill')]
+  }
+  if (text.startsWith('[Request interrupted by user')) {
+    return [line('Stopped by you')]
+  }
+  const command = inTag(text, 'command-name')
+  if (command) {
+    return [{ role: 'you', text: `${command} ${inTag(text, 'command-args') ?? ''}`.trim() }]
+  }
+  const notice = /<task-notification>[\s\S]*?<\/task-notification>/g
+  const notices = [...text.matchAll(notice)].map(([one]) =>
+    line(inTag(one, 'summary') ?? 'A background task ended'),
+  )
+  const words = text
+    .replace(/\[SYSTEM NOTIFICATION - NOT USER INPUT\][\s\S]*?(?=<task-notification>|$)/g, '')
+    .replace(notice, '')
+    .replace(/<\/?pasted_content[^>]*>/g, '')
+    .replace(/\[Image: source: [^\]]*\]/g, '')
+    .trim()
+    .slice(0, MOST_TEXT)
+  const role = words.includes('Doominator:') ? 'doom' : 'you'
+  return [...notices, ...(words ? [{ role, text: words } as const] : [])]
+}
+
 const items = (messages: readonly SessionMessage[]): Item[] =>
   messages
     .flatMap(({ role, text, toolUses }): Item[] => {
-      const words = text
-        .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
-        .trim()
-        .slice(0, MOST_TEXT)
-      const isOurs = role === 'user' && words.includes('Doominator:')
-      const who = role === 'assistant' ? 'claude' : isOurs ? 'doom' : 'you'
+      const words = text.trim().slice(0, MOST_TEXT)
+      const said: Item[] =
+        role === 'user' ? heard(text) : words ? [{ role: 'claude', text: words }] : []
       return [
-        ...(words ? [{ role: who, text: words } as const] : []),
+        ...said,
         ...toolUses.map(use => ({
           role: 'step' as const,
-          text: step(use.tool, use.input),
+          text: told(use.tool, use.input),
         })),
       ]
     })
