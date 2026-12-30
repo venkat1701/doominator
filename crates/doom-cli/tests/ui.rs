@@ -342,3 +342,23 @@ fn setup_adds_the_plugin_to_claude_code_and_takes_it_out() {
         asked()
     );
 }
+
+#[test]
+fn the_day_keeps_when_an_agent_worked_and_when_it_waited() {
+    let ui = ui();
+    let report = |id: &str, status| ui.session("/report", &json!({ "id": id, "status": status }));
+    // The strongest thing seen in each ten minutes, for one agent.
+    let seen = |id: &str| {
+        let (_, state) = ui.page("GET", "/api/state?since=0", &Value::Null);
+        let day = state["day"].as_object().expect("a day").clone();
+        day.values().filter_map(|step| step[id].as_u64()).max()
+    };
+    report("a", "idle");
+    assert_eq!(seen("a"), None);
+    report("a", "busy");
+    report("b", "busy");
+    assert_eq!(seen("a"), Some(1));
+    report("a", "waiting");
+    report("a", "idle");
+    assert_eq!((seen("a"), seen("b")), (Some(2), Some(1)));
+}
