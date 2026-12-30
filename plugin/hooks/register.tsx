@@ -440,6 +440,20 @@ const shareSoon = async ($: EngineInterface, ms: number) => {
   })
 }
 
+// After an update, a window that is already open goes on with the old hooks and
+// the new program until it is told to load the plugin again.
+let loadedAs = ''
+const lookForReload = async ($: EngineInterface) => {
+  const text = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)
+  const { version } = JSON.parse(text) as { version: string }
+  if (loadedAs && version !== loadedAs) {
+    await $.ui.toast(
+      `doominator was updated to ${version}. To use it in this window, type /reload-plugins`,
+    )
+  }
+  loadedAs = version
+}
+
 const lookForUpdate = async ($: EngineInterface) => {
   const ran = await $.process.run([program($.plugin.root), 'update', '--check'])
   const version = ran.exitCode === 0 ? ran.stdout.trim() : ''
@@ -458,7 +472,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'doom',
       description:
-        "See clashes with teammates. Also: invite, join LINK, approve NAME, remove NAME, leave, talk, ask NAME QUESTION, memory, remember TEXT, note TEXT (only for you), update, or a branch",
+        "See clashes with teammates. Also: invite, join LINK, approve NAME, remove NAME, leave, talk, ask NAME QUESTION, memory, remember TEXT, note TEXT (only for you), doctor, update, or a branch",
     })
     await $.tool.register({
       name: SAY,
@@ -516,6 +530,8 @@ export const register: Register = (on, options) => {
     await findPage($)
     void syncQuietly($)
     $.clock.every(SYNC_EVERY_MS, () => syncQuietly($))
+    await lookForReload($).catch(() => undefined)
+    $.clock.every(SYNC_EVERY_MS, () => lookForReload($).catch(() => undefined))
     $.clock.every(LOOK_EVERY_MS, () => lookForWork($).catch(() => undefined))
     void lookForUpdate($).catch(() => undefined)
     $.clock.every(UPDATES_EVERY_MS, () => lookForUpdate($).catch(() => undefined))
@@ -656,9 +672,15 @@ export const register: Register = (on, options) => {
       })
       return { text: reply(ran) }
     }
+    if (branch === 'doctor') {
+      const ran = await $.process.run([program($.plugin.root), 'doctor'], {
+        timeoutMs: 60_000,
+      })
+      return { text: reply(ran) }
+    }
     const [first = '', ...after] = branch.split(/\s+/)
     const isTeam =
-      ['invite', 'join', 'leave', 'hide', 'show'].includes(branch) ||
+      ['invite', 'join', 'approve', 'leave', 'hide', 'show'].includes(branch) ||
       (['join', 'approve', 'remove'].includes(first) && after.length > 0)
     if (isTeam) {
       // A name can have spaces, so the rest is one word.

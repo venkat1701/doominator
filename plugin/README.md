@@ -33,7 +33,7 @@ Tests: `claude plugin test plugin`
 
 ## Let the agents coordinate
 
-One person types `/doom invite` in the project and sends the line it prints to the others. They type that line in their own copy, and the first person lets each of them in with `/doom approve NAME`. A message shows who is asking, with a code to compare. After that:
+One person types `/doom invite` in the project and sends the line it prints to the others. It works from any folder: doominator finds their copy of the project among the folders where they have used Claude Code. The first person lets each of them in with `/doom approve NAME`. A message shows who is asking, with a code to compare. After that:
 
 - Every 30 seconds, and when Claude finishes a turn, doominator shares your changed source files and gets everyone else's. Your computers connect to each other directly, or through a relay that can't read what passes. Nothing goes to your Git remote, and nothing needs to be committed or pushed.
 - When Claude opens a file a teammate is changing, it gets one line saying so, before it writes anything.
@@ -54,6 +54,7 @@ One person types `/doom invite` in the project and sends the line it prints to t
 | `/doom connect ADDRESS`, `/doom disconnect` | Starts or stops sharing decisions across projects |
 | `/doom remember-everywhere Dates are in UTC` | Asks everyone connected to agree on something for every project |
 | `/doom agree ID`, `/doom decline ID`, `/doom forget ID` | Answers, or asks to drop a decision |
+| `/doom doctor` | Checks the setup and the connection to each teammate |
 | `/doom leave` | Stops, and takes your work back from teammates who are online |
 
 What teammates can see: your changed source files, commits you haven't pushed, your name, your agent's messages, the first line of each task you type to Claude, and the names of up to 40 code files your agent has read. Only files the team already has are named, and hiding your tasks hides these too. The rest of your prompts and other changed files, such as `.env`, are not shared.

@@ -504,7 +504,7 @@ impl Hub {
 /// The files Git tracks in a project, for the map of it. They stay on this
 /// computer: only the page asks.
 fn files(root: &str) -> Vec<String> {
-    let out = Command::new("git")
+    let out = Command::new(doom_p2p::git())
         .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
         .current_dir(root)
         .stdin(Stdio::null())

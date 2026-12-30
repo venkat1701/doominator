@@ -619,6 +619,32 @@ test('an edit is sent to teammates soon after', async ($, on) => {
   expect(ran.filter(argv => argv[1] === 'sync' && !argv.includes('--local')).length).toBe(1)
 })
 
+test('a window that was open during an update is told how to use it', async ($, on) => {
+  machine(on, [], [])
+  const said: string[] = []
+  let ticks = 0
+  let version = '0.1.2'
+  on('fs.read', (_: any, e: any) =>
+    e.path.endsWith('plugin.json') ? { value: JSON.stringify({ version }) } : { deny: 'not here' },
+  )
+  on('ui.toast', (_: any, e: any) => {
+    said.push(e.text)
+    return { value: undefined }
+  })
+  TIMER.each = async ms => {
+    if (ms !== 30_000 || ++ticks > 80) return { deny: 'not in this test' }
+    await new Promise(done => setTimeout(done, 5))
+    return { value: undefined }
+  }
+  await start($)
+  await new Promise(done => setTimeout(done, 60))
+  expect(said).toEqual([])
+  version = '0.1.3'
+  await new Promise(done => setTimeout(done, 150))
+  TIMER.each = undefined
+  expect(said).toEqual(['doominator was updated to 0.1.3. To use it in this window, type /reload-plugins'])
+})
+
 test('a new version is announced, and one command gets it', async ($, on) => {
   const ran = machine(on, [], [])
   const said: string[] = []
