@@ -355,6 +355,57 @@ fn a_question_for_the_people_arrives_even_when_nothing_clashes() {
 }
 
 #[test]
+fn everyone_sees_whose_work_clashes_with_main() {
+    let t = team();
+    write(
+        &t.maya,
+        "auth.py",
+        &AUTH.replace("return user", "return user.id"),
+    );
+    // Main moves on, so the work Maya has not committed no longer fits.
+    let other = t.arjun.parent().unwrap().join("other");
+    git(
+        t.arjun.parent().unwrap(),
+        &["clone", "-q", "remote.git", "other"],
+    );
+    write(
+        &other,
+        "auth.py",
+        &AUTH.replace("return user", "return user.name"),
+    );
+    git(&other, &["commit", "-qam", "names"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    git(&t.maya, &["fetch", "-q"]);
+    git(&t.arjun, &["fetch", "-q"]);
+
+    let maya = sync(&t.maya);
+    assert_eq!(maya["main"]["branch"], "origin/main", "{maya}");
+    let own = maya["main"]["clashes"].as_array().unwrap();
+    assert!(own[0].as_str().unwrap().starts_with("auth.py: "), "{maya}");
+
+    let arjun = sync(&t.arjun);
+    assert_eq!(arjun["main"]["clashes"], serde_json::json!([]), "{arjun}");
+    assert_eq!(arjun["people"][0]["state"], "clear", "{arjun}");
+    assert_eq!(arjun["people"][0]["main"], maya["main"]["clashes"]);
+
+    // Arjun has all of main and no work of his own there, so the clash is
+    // still with main, and the two agents have nothing to settle.
+    git(&t.arjun, &["merge", "-q", "--ff-only", "origin/main"]);
+    write(&t.arjun, "other.py", "LIMIT = 5\n");
+    for (dir, own) in [(&t.arjun, 0), (&t.maya, 1)] {
+        let now = sync(dir);
+        assert_eq!(now["people"][0]["state"], "clear", "{now}");
+        assert_eq!(now["links"], serde_json::json!([]), "{now}");
+        assert_eq!(now["todo"], serde_json::json!([]), "{now}");
+        assert_eq!(now["main"]["clashes"].as_array().unwrap().len(), own);
+    }
+    // Once he changes that code himself, it is between the two of them too.
+    let his = AUTH.replace("return user", "return user.email");
+    write(&t.arjun, "auth.py", &his);
+    assert_eq!(sync(&t.arjun)["people"][0]["state"], "clash");
+}
+
+#[test]
 fn teammates_see_the_task_and_what_it_touches() {
     let t = team();
     let changed = AUTH.replace("return None", "return 1");

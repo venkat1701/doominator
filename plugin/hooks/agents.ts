@@ -316,6 +316,7 @@ async function report($: EngineInterface) {
     branches: (await read($, people))
       .filter(one => one.state === 'clash' && !one.isConnected)
       .map(({ branch, who, lines }) => ({ branch, who, lines: lines.slice(0, 100) })),
+    main: now?.main ?? null,
     direct: now?.direct ?? null,
     root: now?.root ?? null,
     device: now?.device ?? null,
@@ -352,6 +353,22 @@ async function follow($: EngineInterface, order: any) {
     // Goes out now: hiding something should not wait for the next round.
     await syncTeam($, false)
     await tellPage($)
+  }
+  if (order.kind === 'tell') {
+    // Goes to the person there, not only to their agent.
+    const ran = await $.process.run([
+      program($.plugin.root),
+      'say',
+      `--to=${order.to}`,
+      `--text=${order.text}`,
+      '--',
+      'people',
+    ])
+    if (ran.exitCode !== 0) {
+      void $.ui.toast(ran.stderr.trim())
+    }
+    await syncTeam($, false)
+    await tellPage($, true)
   }
   if (order.kind === 'refresh') {
     await refreshOwn($, true)
