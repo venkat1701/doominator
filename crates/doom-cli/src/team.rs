@@ -372,6 +372,11 @@ pub fn sync(
     if let Some(folder) = direct.as_ref().filter(|_| !local) {
         folder.start().map_err(direct::refused)?;
     }
+    // Read before looking, so what arrives meanwhile is not missed.
+    let arrived = direct.as_ref().map(|folder| {
+        let (file, mark) = folder.arrived();
+        serde_json::json!({ "file": file, "mark": mark })
+    });
     let links = direct.as_ref().map(direct::links);
     let fresh = !local
         && space.share().and_then(|()| space.repo.fetch_team()).is_ok()
@@ -381,6 +386,7 @@ pub fn sync(
     let print = |found: String| {
         let mut found: serde_json::Value = serde_json::from_str(&found).ok()?;
         found["fresh"] = fresh.into();
+        found["arrived"] = arrived.clone().into();
         // What changes by the minute stays out of what is saved.
         found["direct"] = serde_json::to_value(&links).ok()?;
         Some(format!("{found}\n"))
