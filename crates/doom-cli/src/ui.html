@@ -203,6 +203,20 @@ button.one { width: 100% }
 #oops[hidden] { display: none }
 
 /* A new agent */
+.sum { display: flex; flex-wrap: wrap; gap: 22px 56px; margin: 8px 0 26px }
+.sum > * { display: grid; gap: 14px; justify-items: start; color: var(--soft) }
+.sum svg { color: var(--ink) }
+.sum .call { color: var(--call-soft) } .sum .call svg { color: #5b68ff }
+button.sum-one:hover span { text-decoration: underline; text-underline-offset: 4px }
+.day { width: 100%; height: 132px; pointer-events: auto; touch-action: pan-y }
+.hours { display: flex; justify-content: space-between; margin-top: 8px }
+.at { margin-bottom: 12px; min-height: 1.6em }
+.lanes { margin: 22px -14px 0 }
+.lane { width: 100%; display: grid; grid-template-columns: 32px minmax(120px, 1fr) minmax(0, 1.7fr) 52px; gap: 16px; align-items: center; padding: 13px 14px; border-radius: var(--r); color: var(--soft) }
+.lane:hover { background: var(--raise) }
+.lane.busy svg { color: var(--ink) } .lane.ask svg { color: var(--call-soft) }
+.lane canvas { width: 100%; height: 14px } .lane time { text-align: end; font-size: 13px }
+.lanes canvas, .day { display: block }
 .new { display: flex; flex-direction: column; margin: -6px -28px -40px; height: calc(100% + 46px) }
 .new > div { flex: 1 0 auto; display: grid; align-content: center; justify-self: center; width: 100%; max-width: 736px; margin: auto; padding: 24px 28px }
 .new > canvas { flex: 0 1 auto; width: 100%; height: clamp(110px, 36vh, 420px); min-height: 70px }
@@ -249,6 +263,7 @@ aside > h2 { padding: 0 14px 12px }
 @media (max-width: 1080px) { #app, #app.team { grid-template-columns: 270px minmax(0, 1fr) } aside { display: none } }
 @media (max-width: 720px) {
   #app, #app.team { grid-template-columns: minmax(0, 1fr); padding: 0 } #back { display: flex } main { border-radius: 0 } nav { padding: 18px 10px }
+  .sum { gap: 20px 34px } .day { height: 76px } .lane { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px 14px } .lane canvas { grid-column: 1 / -1; grid-row: 2 }
   .new { margin-inline: -16px } .new > div { padding-inline: 16px } .new label { font-size: 27px } .new > canvas { height: 24vh }
   #app:not(.reading) main { display: none } #app.reading nav { display: none }
   header, footer, #log, #board { padding-inline: 16px } #app.board { grid-template-columns: minmax(0, 1fr) }
@@ -283,6 +298,7 @@ const el = (tag, props, ...kids) => { const n = Object.assign(document.createEle
 // Every picture is a grid of round dots, written below as rows of text:
 // o is a full dot, + a middling one, . a small one, and a space none.
 const DOTS = {
+  day: '       |     o |     o |  o  o |  o oo |o ooo o|ooooooo',
   ask: '........|..+oo+..|..+oo+..|..+oo+..|...++...|...++...|..+oo+..|........', idle: '........|........|...++...|..+oo+..|..+oo+..|...++...|........|........',
   pair: '........|.+o+....|.ooo....|.+o++o+.|...+ooo.|....+o+.|........|........', busy: '........|........|........|........|........|........|........|........', doom: '........|.oooo+..|.oo++o+.|.oo..oo.|.oo..oo.|.oo++o+.|.oooo+..|........',
   run: '       |o      | o     |  o    | o     |o  oooo|       ', read: '       |ooooooo|       |ooooo  |       |ooooooo|       ', team: ' oo    | oo    |    oo |    oo |       |oo   oo|oo   oo', edit: '     o |    ooo|   ooo |  ooo  | ooo   |ooo    |oo     ',
@@ -290,6 +306,14 @@ const DOTS = {
   send: '   o   |  ooo  | o o o |o  o  o|   o   |   o   |   o   ', stop: '+o+|ooo|+o+', back: '   o   |  o    | o     |ooooooo| o     |  o    |   o   ',
   clash: 'o     o| o   o |  o o  |   o   |  o o  | o   o |o     o', clear: '       |      o|     o |o   o  | o o   |  o    |       ', waiting: '  o    | o     |ooooooo|       |ooooooo|     o |    o  ',
   agreed: '       |ooooooo|       |       |       |ooooooo|       ', people: '  ooo  | o   o |     o |    o  |   o   |       |   o   ',
+}
+// Numbers in the same dots, five by seven, with the unlit ones faintly there.
+const FIGURES = [[14, 17, 17, 17, 17, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 6, 8, 16, 31], [14, 17, 1, 6, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2], [31, 16, 30, 1, 1, 17, 14], [6, 8, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 2, 12]]
+const figure = (n, size = 12) => {
+  const svg = (tag, props) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) e.setAttribute(k, props[k]); return e }
+  const text = String(n), wide = text.length * 6 - 1, pic = svg('svg', { viewBox: `0 0 ${wide} 7`, width: wide * size, height: 7 * size, 'aria-hidden': 'true' })
+  ;[...text].forEach((d, k) => FIGURES[d].forEach((row, y) => { for (let x = 0; x < 5; x++) pic.append(svg('circle', { cx: k * 6 + x + .5, cy: y + .5, r: .43, opacity: row >> (4 - x) & 1 ? 1 : .09 })) }))
+  return pic
 }
 const was = new Map()
 const sizes = name => [...DOTS[name].replaceAll('|', '')].map(c => ({ o: 1, '+': .62, '.': .28 })[c] ?? 0)
@@ -353,7 +377,26 @@ const paint = c => {
   g.fill()
 }
 const dither = (shade, cell, ink, c = el('canvas')) => { Object.assign(c.dataset, { shade, cell, ink }); c.setAttribute('aria-hidden', 'true'); return c }
-const paintAll = () => document.querySelectorAll('canvas').forEach(c => { if (c.ties) paintMap(c); else if (c.id !== 'mist' || c.className) paint(c) })
+// The day: a column for every ten minutes, a dot or more for each agent that
+// worked, and blue where one waited for the person.
+const STEPS = 72, stepNow = () => Math.floor(Date.now() / 600000)
+const paintDay = c => {
+  const w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2), t = still ? 0 : performance.now() / 1000
+  if (!w || !h) return
+  if (c.width !== Math.round(w * sharp) || c.height !== Math.round(h * sharp)) { c.width = Math.round(w * sharp); c.height = Math.round(h * sharp) }
+  const g = c.getContext('2d'), size = Math.floor(w * sharp / STEPS) / sharp, wide = w / STEPS, rows = Math.max(1, Math.floor(h / size)), now = stepNow()
+  g.setTransform(sharp, 0, 0, sharp, 0, 0); g.clearRect(0, 0, w, h)
+  const most = Math.max(1, ...[...c.steps.values()].map(([all]) => all)), each = Math.max(1, Math.min(3, Math.floor(rows / most)))
+  for (let i = 0; i < STEPS; i++) {
+    const at = now - STEPS + 1 + i, [all, asked] = c.steps.get(at) ?? [0, 0], x = Math.round((i + .5) * wide * sharp) / sharp
+    for (let j = 0; j < rows; j++) {
+      const isLit = j < all * each, isCall = isLit && j >= (all - asked) * each, isNow = i === STEPS - 1 && isLit
+      g.fillStyle = isCall ? '#5b68ff' : isLit ? (c.over === i ? '#ffffff' : '#c9c9cf') : c.over === i ? '#5a5a64' : '#33333a'
+      g.beginPath(); g.arc(x, h - (j + .5) * size, size * (isLit ? .42 - (isNow ? .1 + .1 * Math.sin(t * 3 - j * .7) : 0) : .15), 0, 7); g.fill()
+    }
+  }
+}
+const paintAll = () => document.querySelectorAll('canvas').forEach(c => { if (c.steps) paintDay(c); else if (c.ties) paintMap(c); else if (c.id !== 'mist' || c.className) paint(c) })
 dither('mist', 6, '#2c2c33', $('#mist'))
 // The lines of the map: a row of dots for each pair, with what is being said
 // moving along it, towards whoever has to act.
@@ -402,7 +445,7 @@ const call = async (path, body) => {
   return said
 }
 
-let view = '', own = null, expected = null, projects = null, start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
+let view = 'today', day = {}, own = null, expected = null, projects = null, start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
 const box = $('textarea'), app = $('#app')
 const kind = a => a.ask || a.status === 'waiting' || a.people?.some(p => p.state === 'people') ? 'ask' : a.status === 'busy' ? 'busy' : 'idle'
 const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n')[0]
@@ -493,11 +536,11 @@ const drawList = () => {
   document.title = need ? `(${need}) doom` : 'doom'
   const groups = [['ask', 'Needs you'], ['busy', 'Working'], ['idle', 'Ready']]
   const twins = a => agents.filter(b => b.project === a.project).length > 1
-  once('list', [chosen, view, open, callers(), own?.memory.length, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
+  once('list', [!agents.length, chosen, view, open, callers(), own?.memory.length, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
     const held = document.activeElement?.dataset?.id
     $('nav').replaceChildren(
       el('div', { className: 'brand name' }, dots('doom', 32), 'doom', el('span', need ? { className: 'count need', textContent: `${need} need${need > 1 ? '' : 's'} you` } : { className: 'count', textContent: agents.some(a => kind(a) === 'busy') ? `${agents.filter(a => kind(a) === 'busy').length} working` : 'All quiet' })),
-      link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', callers() ? `${callers()} to let in` : shared().some(a => a.people.length) ? crowd() : '', callers()) : '',
+      agents.length ? link('today', 'day', 'Today') : '', link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', callers() ? `${callers()} to let in` : shared().some(a => a.people.length) ? crowd() : '', callers()) : '',
       link('memory', 'told', 'Memory', open ? `${open} to answer` : '', open),
       ...groups.flatMap(([k, name]) => {
         const some = agents.filter(a => kind(a) === k)
@@ -641,6 +684,34 @@ const drawNew = () => {
     if (matchMedia('(min-width: 721px)').matches) task.focus()
   })
 }
+const clock = step => new Date(step * 600000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const drawToday = () => {
+  const now = stepNow(), busy = agents.filter(a => kind(a) === 'busy').length, need = agents.filter(a => kind(a) === 'ask'), steps = Object.entries(day).map(([at, who]) => [+at, who])
+  $('header h1').textContent = 'Today'; $('header p').textContent = 'What your agents have been doing'
+  once('board', ['today', now, day, crowd(), shared().length, agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
+    const held = document.activeElement?.closest('#board') && document.activeElement.dataset.key
+    const one = (n, text, onclick, isCall) => el(onclick ? 'button' : 'div', { className: `sum-one ${isCall ? 'call' : ''}`, onclick: onclick ?? null }, figure(n), el('span', { ariaLabel: `${n} ${text}`, textContent: text }))
+    const all = el('canvas', { className: 'day', steps: new Map(steps.map(([at, who]) => { const l = Object.values(who); return [at, [l.length, l.filter(x => x > 1).length]] })) })
+    const usual = steps.length ? 'The last 12 hours. A column is ten minutes.' : 'Dots appear here as your agents work.', said = el('p', { className: 'at small', textContent: usual })
+    const name = id => agents.find(a => a.id === id)?.project ?? 'a closed agent'
+    all.onpointermove = e => {
+      const i = Math.max(0, Math.min(STEPS - 1, Math.floor(e.offsetX / all.clientWidth * STEPS))), at = now - STEPS + 1 + i, who = Object.entries(day[at] ?? {}), list = min => [...new Set(who.filter(([, l]) => l === min).map(([id]) => name(id)))].join(', ')
+      all.over = i; paintDay(all)
+      said.textContent = [clock(at), list(1) && `${list(1)} worked`, list(2) && `${list(2)} waited for you`].filter(Boolean).join('   ') + (who.length ? '' : '   quiet')
+    }
+    all.onpointerleave = () => { all.over = null; said.textContent = usual; paintDay(all) }
+    all.setAttribute('role', 'img'); all.setAttribute('aria-label', `Agents at work in the last 12 hours: ${steps.length * 10} minutes with at least one working`)
+    $('#board').replaceChildren(
+      el('div', { className: 'sum' }, one(busy, busy === 1 ? 'agent working' : 'agents working'), one(need.length, need.length === 1 ? 'needs you' : 'need you', need.length ? () => choose(need[0].id, true) : null, need.length), one(agents.length - busy - need.length, 'ready for work')),
+      said, all, el('div', { className: 'hours small', ariaHidden: 'true' }, ...[71, 54, 36, 18].map(back => el('span', { textContent: clock(now - back) })), el('span', { textContent: 'now' })),
+      el('div', { className: 'lanes' }, ...agents.map(a => {
+        const b = el('button', { className: `lane ${kind(a)}`, onclick: () => choose(a.id, true) }, dots(kind(a), 32), el('div', {}, el('div', { className: 'name cut', textContent: a.project }), el('div', { className: 'small cut', textContent: doing(a) })),
+          el('canvas', { steps: new Map(steps.filter(([, who]) => who[a.id]).map(([at, who]) => [at, [1, who[a.id] > 1 ? 1 : 0]])), ariaHidden: 'true' }), el('time', { textContent: ago(a.at) }))
+        b.dataset.key = a.id; return b
+      })))
+    if (held) $(`#board [data-key="${CSS.escape(held)}"]`)?.focus()
+  })
+}
 const drawTeam = () => {
   const teams = shared(), used = key => agents.filter(b => (b.root ?? b.path) === key).map(b => b.spent ?? { turns: 0, tokens: 0 })
   $('header h1').textContent = 'Team'; $('header p').textContent = 'How everyone’s agents are working together'
@@ -727,9 +798,9 @@ const draw = () => {
   const born = expected && agents.find(a => a.id.startsWith(expected))
   if (born) { expected = null; drawn.board = null; choose(born.id, false); if (view === 'new') view = '' }
   if (!agents.some(a => a.id === chosen)) choose((agents.find(a => kind(a) === 'ask') ?? agents[0])?.id ?? null, false)
-  if ((view === 'team' && !shared().length) || (!view && !agents.length)) view = agents.length ? '' : 'new'
+  if ((view === 'team' && !shared().length) || ((!view || view === 'today') && !agents.length)) view = agents.length ? '' : 'new'
   app.classList.toggle('board', !!view); if (view) { $('#stop').hidden = $('#close').hidden = true; $('#mist').className = '' } drawList()
-  view ? { team: drawTeam, memory: drawMemory, new: drawNew }[view]() : drawAgent(agents.find(a => a.id === chosen)); paintAll()
+  view ? { today: drawToday, team: drawTeam, memory: drawMemory, new: drawNew }[view]() : drawAgent(agents.find(a => a.id === chosen)); paintAll()
 }
 const fit = () => { $('#send').disabled = !box.value.trim() }
 const choose = (id, isRead) => {
@@ -770,7 +841,7 @@ addEventListener('keydown', e => {
 const closed = (title, text) => { agents = []; chosen = null; drawn = {}; app.hidden = true; $('#empty').hidden = false; $('#empty').replaceChildren(el('div', {}, el('h1', { className: 'name', textContent: title }), el('p', { textContent: text }), el('pre', { textContent: 'doom ui' })), dither('gone', 5, '#ededf0')); paintAll() }
 ;(async () => {
   for (let version = 0; ;) {
-    try { ({ version, agents, own, start } = await call('/api/state?since=' + version)); draw() }
+    try { ({ version, agents, own, day = {}, start } = await call('/api/state?since=' + version)); draw() }
     catch (e) {
       if (e.code === 403) return closed('This address has expired', 'Open the page again from your terminal.')
       closed('doom ui has stopped', 'Your agents are still running. Start the page again from your terminal.'); version = 0
@@ -779,7 +850,7 @@ const closed = (title, text) => { agents = []; chosen = null; drawn = {}; app.hi
   }
 })()
 $('#send').append(dots('send')); $('#stop').prepend(dots('stop', 14)); $('#back').prepend(dots('back', 14))
-setInterval(() => agents.length && drawList(), 30000)
+setInterval(() => agents.length && (view === 'today' ? draw() : drawList()), 30000)
 fit()
 </script>
 </body>
