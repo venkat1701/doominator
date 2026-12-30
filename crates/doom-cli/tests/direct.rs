@@ -261,8 +261,13 @@ fn a_link_finds_the_project_it_is_for() {
     };
     let join = |dir: &Path| {
         let out = Command::new(env!("CARGO_BIN_EXE_doom"))
-            .args(["join", &link, "--name", "Arjun"])
+            .args(["join", &link])
             .current_dir(dir)
+            // Someone whose Git has no name yet, on any system.
+            .env("GIT_CONFIG_GLOBAL", home.join("none"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("USER", "Arjun")
+            .env("USERNAME", "Arjun")
             .env("HOME", &home)
             .env("USERPROFILE", &home)
             .output()

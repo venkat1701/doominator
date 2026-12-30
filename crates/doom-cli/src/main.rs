@@ -50,7 +50,7 @@ enum Task {
     /// them is encrypted. Nothing is put on GitHub or in any remote. Nobody
     /// gets in with the link until you approve them.
     Invite {
-        /// The name teammates see. Your Git name if left out.
+        /// The name teammates see. Your Git name if left out, or your computer's.
         #[arg(long)]
         name: Option<String>,
         /// Your team's own relay, for when two computers can't reach each
@@ -81,7 +81,7 @@ enum Task {
         /// the remote can then see all of this.
         #[arg(long, conflicts_with = "link")]
         through_git: bool,
-        /// The name teammates see. Your Git name if left out.
+        /// The name teammates see. Your Git name if left out, or your computer's.
         #[arg(long)]
         name: Option<String>,
     },
@@ -124,7 +124,7 @@ enum Task {
     /// visible to anyone who can read it. No code is put there.
     Connect {
         address: String,
-        /// The name teammates see. Your Git name if left out.
+        /// The name teammates see. Your Git name if left out, or your computer's.
         #[arg(long)]
         name: Option<String>,
     },

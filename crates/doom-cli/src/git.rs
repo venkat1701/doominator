@@ -602,9 +602,14 @@ impl Repo {
         Ok(roots.join(" "))
     }
 
+    /// What Git calls this person, or else what their computer does.
     pub fn user_name(&self) -> String {
         let name = self.run(&["config", "user.name"]).unwrap_or_default();
-        name.trim().to_owned()
+        if !name.trim().is_empty() {
+            return name.trim().to_owned();
+        }
+        let login = if cfg!(windows) { "USERNAME" } else { "USER" };
+        std::env::var(login).unwrap_or_default()
     }
 
     /// Where this project keeps its own objects.
