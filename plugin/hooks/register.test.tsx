@@ -824,5 +824,10 @@ test('only what the person typed shows as theirs', () => {
 test('a command shows what it is for, with the command underneath', () => {
   expect(told('Bash', { command: 'cd /x && cargo test', description: 'Run the tests' })).toBe('Run the tests\nRan cargo test')
   expect(told('Bash', { command: 'ls' })).toBe('Ran ls')
+  expect(told('Bash', { command: 'cd /x; ls' })).toBe('Ran ls')
+  expect(step('Skill', { skill: 'git' })).toBe('Loaded the git skill')
+  expect(step('Agent', { description: 'Find the tests' })).toBe('Started a helper: Find the tests')
+  expect(step('WebSearch', { query: 'rust ipc' })).toBe('Searched the web for rust ipc')
+  expect(step('mcp__claude-in-chrome__browser_batch', {})).toBe('Used claude in chrome: browser batch')
   expect(told('Read', { file_path: '/shop/cart.py' })).toBe('Read cart.py')
 })

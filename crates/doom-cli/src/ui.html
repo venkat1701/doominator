@@ -112,7 +112,7 @@ details ul { margin: 4px 0 8px 33px; padding: 0; list-style: none }
 details li { margin-top: 8px; font-size: 13px } details li span { display: block; color: var(--body) } details li code { background: none; padding: 0; font-size: 12px; color: var(--soft) }
 .live { display: flex; gap: 14px; align-items: center; color: var(--ink); margin-block: 18px }
 
-#mist { position: absolute; z-index: -1; inset: auto 0 0; width: 100%; height: 240px; opacity: 0; transition: opacity 1s }
+#mist { position: absolute; z-index: -1; inset: auto 0 0; width: 100%; height: 130px; opacity: 0; transition: opacity 1s }
 #mist.on { opacity: 1 } #mist.calm { opacity: .55 }
 
 /* Asking and writing */
@@ -248,7 +248,7 @@ button.sum-one:hover span { text-decoration: underline; text-underline-offset: 4
 
 /* Memory */
 .memory { margin: 26px 0 }
-.memory form { margin-top: 10px }
+.memory form { margin-top: 10px } .memory .share input { background: none; padding-left: 0 } .one .share input { background: var(--panel) }
 .memo { display: flex; align-items: center; gap: 14px; background: var(--raise); border-radius: var(--r); padding: 12px 18px; margin-top: 8px; color: var(--body) }
 .memo p { flex: 1; overflow-wrap: anywhere }
 .memo .small { display: block }
@@ -537,15 +537,25 @@ const branchCards = a => (a.branches ?? []).map(b => {
 })
 const kind = a => a.ask || a.status === 'waiting' || a.people?.some(p => p.state === 'people') ? 'ask' : a.status === 'busy' ? 'busy' : 'idle'
 const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n')[0]
-const doing = a => a.ask ? 'Wants to: ' + a.ask.title.replace(/^Ran /, 'run ').replace(/^Edited /, 'edit ').replace(/^Wrote /, 'write ').replace(/^Read /, 'read ').replace(/^Used /, 'use ')
+// Where an idle agent left off: what it asks, or else how its last answer starts.
+const left = a => {
+  const lines = a.items.findLast(i => i.role === 'claude')?.text.split('\n').map(l => l.replace(/[*`]|^\s*(#+|>|[-•])\s/g, '').trim()).filter(l => /[a-z]/i.test(l))
+  return lines?.length ? lines.at(-1).endsWith('?') ? lines.at(-1).split(/(?<=[.!?]) /).at(-1) : lines[0] : null
+}
+// Those that need the person come first; busy ones keep their places.
+const RANK = { ask: 0, busy: 1, idle: 2 }
+const inOrder = () => [...agents].sort((x, y) => RANK[kind(x)] - RANK[kind(y)] || (kind(x) === 'idle' ? y.at - x.at : 0) || x.project.localeCompare(y.project) || x.id.localeCompare(y.id))
+const doing = a => a.ask ? 'Wants to: ' + a.ask.title.replace(/^Ran /, 'run ').replace(/^Edited /, 'edit ').replace(/^Wrote /, 'write ').replace(/^Read /, 'read ').replace(/^Used /, 'use ').replace(/^Loaded /, 'load ').replace(/^Started /, 'start ').replace(/^Searched /, 'search ')
   : a.status === 'waiting' ? 'Waiting for you in its terminal'
   : a.people?.some(p => p.state === 'people') ? 'You and a teammate need to decide'
   : a.status !== 'busy' && a.branches?.length ? a.branches.length > 1 ? `Clashes with ${a.branches.length} branches` : `${clashes(a.branches[0].lines.length)} with ${a.branches[0].branch}`
-  : a.status === 'busy' ? (a.items.at(-1)?.role === 'step' ? a.items.at(-1).text.split('\n')[0] : 'Thinking') : last(a, 'you') ?? 'Ready for work'
+  : a.status === 'busy' ? (a.items.at(-1)?.role === 'step' ? a.items.at(-1).text.split('\n')[0] : 'Thinking') : left(a) ?? last(a, 'you') ?? 'Ready for work'
 const ago = at => { const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d' }
 // Redraw a part only when what it shows has changed, so selections and
 // scrolling survive.
-const once = (part, value, draw) => { const now = JSON.stringify(value); if (drawn[part] !== now) { drawn[part] = now; draw() } }
+// While the button is down nothing is replaced, or the click would be lost.
+let pressed = false, missed = false
+const once = (part, value, draw) => { if (pressed) { missed = true; return } const now = JSON.stringify(value); if (drawn[part] !== now) { drawn[part] = now; draw() } }
 
 // Claude's words, built as nodes so nothing in them can become markup.
 const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|(?<![\w*])\*(?=\S)[^*\n]+(?<=\S)\*(?![\w*])|(?<!\w)_(?=\S)[^_\n]+(?<=\S)_(?!\w)|\[[^\]\n]+\]\(https?:[^)\s]+\)|https?:\/\/[^\s<>()|]+[^\s<>()|.,:;!?'"])/).map(t => {
@@ -625,7 +635,7 @@ const drawList = () => {
   const open = unanswered(), need = agents.filter(a => kind(a) === 'ask').length + open + callers()
   document.title = need ? `(${need}) doom` : 'doom'
   const groups = [['ask', 'Needs you'], ['busy', 'Working'], ['idle', 'Ready']]
-  const twins = a => agents.filter(b => b.project === a.project).length > 1
+  const twins = a => agents.some(b => b.project === a.project && b.branch !== a.branch)
   once('list', [!agents.length, chosen, view, open, callers(), own?.memory.length, shared().length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
     const held = document.activeElement?.dataset?.id
     $('nav').replaceChildren(
@@ -633,7 +643,7 @@ const drawList = () => {
       agents.length ? link('today', 'day', 'Today') : '', link('new', 'use', 'New agent'), shared().length ? link('team', 'team', 'Team', callers() ? `${callers()} to let in` : shared().some(a => a.people.length) ? crowd() : '', callers()) : '',
       link('memory', 'told', 'Memory', open ? `${open} to answer` : '', open),
       ...groups.flatMap(([k, name]) => {
-        const some = agents.filter(a => kind(a) === k)
+        const some = inOrder().filter(a => kind(a) === k)
         return some.length ? [el('div', { className: 'group', textContent: name }), ...some.map(a => {
           const b = el('button', { className: `agent ${k}`, onclick: () => choose(a.id, true) }, dots(k, 32, a.id),
             el('b', { className: 'name', textContent: a.project + (twins(a) && a.branch ? `, ${a.branch}` : '') }), el('time', { textContent: ago(a.at) }), el('p', { textContent: doing(a) }))
@@ -646,7 +656,8 @@ const drawList = () => {
 
 // One entry for each project that is connected to a team, however many agents
 // are open in it.
-const shared = () => [...new Map(agents.filter(a => a.people).map(a => [a.root ?? a.path, a])).values()]
+// Only one of a project's sessions talks to the helper, so that one is asked.
+const shared = () => [...new Map(agents.filter(a => a.people).sort((x, y) => !!x.direct - !!y.direct || x.at - y.at).map(a => [a.root ?? a.path, a])).values()]
 const crowd = () => { const n = new Set(shared().flatMap(a => a.people.map(p => p.who))).size; return n === 1 ? '1 teammate' : `${n} teammates` }
 const callers = () => shared().reduce((n, a) => n + (a.direct?.asking.length ?? 0), 0)
 const count = list => list.length === 1 ? '1 file changed' : list.length ? `${list.length} files changed` : 'Nothing changed'
@@ -844,7 +855,7 @@ const drawToday = () => {
     $('#board').replaceChildren(
       el('div', { className: 'sum' }, one(busy, busy === 1 ? 'agent working' : 'agents working'), one(need.length, need.length === 1 ? 'needs you' : 'need you', need.length ? () => choose(need[0].id, true) : null, need.length), one(agents.length - busy - need.length, 'ready for work'), world),
       said, all, el('div', { className: 'hours small', ariaHidden: 'true' }, ...[71, 54, 36, 18].map(back => el('span', { textContent: clock(now - back) })), el('span', { textContent: 'now' })),
-      el('div', { className: 'lanes' }, ...agents.map(a => {
+      el('div', { className: 'lanes' }, ...inOrder().map(a => {
         const b = el('button', { className: `lane ${kind(a)}`, onclick: () => choose(a.id, true) }, dots(kind(a), 32), el('div', {}, el('div', { className: 'name cut', textContent: a.project }), el('div', { className: 'small cut', textContent: doing(a) })),
           el('canvas', { steps: new Map(steps.filter(([, who]) => who[a.id]).map(([at, who]) => [at, [1, who[a.id] > 1 ? 1 : 0]])), ariaHidden: 'true' }), el('time', { textContent: ago(a.at) }))
         b.dataset.key = a.id; return b
@@ -928,7 +939,7 @@ const drawAgent = a => {
   $('aside').hidden = !a.people && !isClashing
   once('team', [a.id, a.people, a.me, a.branches], () => $('aside').replaceChildren(...branchCards(a), ...(a.people ? [el('h2', { className: 'name', textContent: 'Team' }),
     ...(a.people?.length ? a.people.map(p => el('div', { className: `person ${p.state === 'people' ? 'clash people' : p.state}` },
-      el('div', { className: 'top' }, dots(p.state), el('span', { className: 'name', textContent: p.who }), el('span', { className: 'state', textContent: names[p.state] })),
+      el('div', { className: 'top' }, dots(p.state), el('span', { className: 'name', textContent: label(a, p) }), el('span', { className: 'state', textContent: names[p.state] })),
       p.doing ? el('p', { style: 'color:var(--body)', textContent: p.doing }) : null,
       ...p.clashes.map(t => el('p', {}, ...inline(t))), ...p.said.map(t => el('p', {}, ...inline(t))),
       p.clashes.length ? el('button', { className: 'plain', textContent: 'Ask Claude', onclick: () => send(`My work clashes with ${p.who}'s. Explain it simply and suggest what to do. Don't change anything yet.`) }) : null))
@@ -969,7 +980,11 @@ const probe = document.body.appendChild(el('div', { style: 'position: absolute; 
 document.documentElement.classList.toggle('bars', probe.offsetWidth > probe.clientWidth)
 probe.remove()
 const isKeys = on => document.documentElement.classList.toggle('keys', on)
-addEventListener('pointerdown', () => isKeys(false), true)
+addEventListener('pointerdown', () => { isKeys(false); pressed = true }, true)
+const lift = () => setTimeout(() => { pressed = false; if (missed) { missed = false; draw() } })
+for (const end of ['pointerup', 'pointercancel']) addEventListener(end, lift, true)
+addEventListener('blur', lift)
+addEventListener('pointermove', e => { if (pressed && !e.buttons) lift() })
 addEventListener('keydown', e => { if (e.key === 'Tab' || (e.key.startsWith('Arrow') && !e.target.matches('input, textarea, select'))) isKeys(true) }, true)
 // Outside the message box: arrows move between agents, / starts writing.
 addEventListener('keydown', e => {

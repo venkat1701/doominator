@@ -22,16 +22,22 @@ impl Drop for Ui {
 }
 
 fn ui() -> Ui {
+    ui_in(None)
+}
+
+fn ui_in(home: Option<TempDir>) -> Ui {
     // Socket paths have a short limit, and macOS's own temp paths are long.
     let short = if cfg!(unix) {
         "/tmp".into()
     } else {
         std::env::temp_dir()
     };
-    let home = tempfile::Builder::new()
-        .prefix("d")
-        .tempdir_in(short)
-        .unwrap();
+    let home = home.unwrap_or_else(|| {
+        tempfile::Builder::new()
+            .prefix("d")
+            .tempdir_in(short)
+            .unwrap()
+    });
     let old = std::env::var_os("PATH").unwrap();
     let path = [home.path().join("bin")]
         .into_iter()
@@ -128,6 +134,21 @@ fn a_session_appears_takes_orders_and_leaves() {
     ui.session("/bye", &json!({ "id": "a" }));
     assert_eq!(ui.agents(), json!([]));
     assert_eq!(ui.page("POST", "/api/stop", &json!({ "id": "a" })).0, 404);
+}
+
+#[test]
+fn the_day_is_still_there_when_the_page_opens_again() {
+    let mut first = ui();
+    first.session(
+        "/report",
+        &json!({ "id": "a", "project": "shop", "status": "busy" }),
+    );
+    let home = std::mem::replace(&mut first.home, tempfile::tempdir().unwrap());
+    drop(first);
+    let again = ui_in(Some(home));
+    let day = again.page("GET", "/api/state?since=0", &json!({})).1["day"].clone();
+    let steps: Vec<_> = day.as_object().unwrap().values().collect();
+    assert_eq!(steps, [&json!({ "a": 1 })]);
 }
 
 #[test]

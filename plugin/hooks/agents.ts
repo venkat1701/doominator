@@ -201,7 +201,7 @@ export const step = (tool: string, input: Record<string, unknown>) => {
   switch (tool) {
     case 'Bash':
       // Where it ran says little here; what it ran is the point.
-      return `Ran ${firstLine(String(input.command ?? '').replace(/^cd [^&;\n]+&& */, ''))}`
+      return `Ran ${firstLine(String(input.command ?? '').replace(/^cd [^&;\n]+(&&|;) */, ''))}`
     case 'Read':
       return `Read ${nameOf(input.file_path)}`
     case 'Edit':
@@ -216,8 +216,19 @@ export const step = (tool: string, input: Record<string, unknown>) => {
       return `Searched for ${firstLine(input.pattern)}`
     case 'mcp__doom__say':
       return `Told ${firstLine(input.to)}'s agent: ${firstLine(input.text)}`
+    case 'Skill':
+      return `Loaded the ${firstLine(input.skill)} skill`
+    case 'Agent':
+    case 'Task':
+      return `Started a helper: ${firstLine(input.description)}`
+    case 'WebSearch':
+      return `Searched the web for ${firstLine(input.query)}`
+    case 'WebFetch':
+      return `Read ${firstLine(input.url)}`
+    case 'ToolSearch':
+      return 'Looked for a tool'
     default:
-      return `Used ${tool.replace(/^mcp__/, '').replaceAll('__', ' ')}`
+      return `Used ${tool.replace(/^mcp__/, '').replaceAll('__', ': ').replaceAll(/[-_]/g, ' ')}`
   }
 }
 
