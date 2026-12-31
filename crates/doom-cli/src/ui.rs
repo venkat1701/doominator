@@ -11,7 +11,7 @@ use crate::{cache, fit, launch, own, system};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -199,12 +199,18 @@ fn running(dir: &std::path::Path) -> Option<String> {
     let url = std::fs::read_to_string(dir.join("ui.url")).ok()?;
     #[cfg(unix)]
     std::os::unix::net::UnixStream::connect(dir.join("ui.sock")).ok()?;
-    #[cfg(windows)]
-    {
-        let host = url.strip_prefix("http://")?.split('/').next()?;
-        std::net::TcpStream::connect(host).ok()?;
-    }
-    Some(url)
+    // Another program may have that address by now. Only ours knows the secret.
+    let (host, secret) = url.trim().strip_prefix("http://")?.split_once("/#")?;
+    let mut page = std::net::TcpStream::connect(host).ok()?;
+    page.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    let ask = format!(
+        "GET /api/state?since={} HTTP/1.1\r\nHost: {host}\r\nX-Doom: {secret}\r\nConnection: close\r\n\r\n",
+        u64::MAX
+    );
+    page.write_all(ask.as_bytes()).ok()?;
+    let mut said = [0; 12];
+    page.read_exact(&mut said).ok()?;
+    (&said == b"HTTP/1.1 200").then_some(url)
 }
 
 /// Let sessions in through a socket file.

@@ -21,21 +21,24 @@ impl Drop for Ui {
     }
 }
 
+/// Socket paths have a short limit, and macOS's own temp paths are long.
+fn short() -> std::path::PathBuf {
+    if cfg!(unix) {
+        "/tmp".into()
+    } else {
+        std::env::temp_dir()
+    }
+}
+
 fn ui() -> Ui {
     ui_in(None)
 }
 
 fn ui_in(home: Option<TempDir>) -> Ui {
-    // Socket paths have a short limit, and macOS's own temp paths are long.
-    let short = if cfg!(unix) {
-        "/tmp".into()
-    } else {
-        std::env::temp_dir()
-    };
     let home = home.unwrap_or_else(|| {
         tempfile::Builder::new()
             .prefix("d")
-            .tempdir_in(short)
+            .tempdir_in(short())
             .unwrap()
     });
     let old = std::env::var_os("PATH").unwrap();
@@ -149,6 +152,31 @@ fn the_day_is_still_there_when_the_page_opens_again() {
     let day = again.page("GET", "/api/state?since=0", &json!({})).1["day"].clone();
     let steps: Vec<_> = day.as_object().unwrap().values().collect();
     assert_eq!(steps, [&json!({ "a": 1 })]);
+}
+
+/// Its old address may belong to another program by now.
+#[test]
+fn another_program_at_its_old_address_does_not_stop_it() {
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = other.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for to in other.incoming() {
+            let mut to = to.unwrap();
+            let _ = to.read(&mut [0; 1024]);
+            let _ = to.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        }
+    });
+    let home = tempfile::Builder::new().prefix("d").tempdir_in(short());
+    let home = home.unwrap();
+    std::fs::create_dir(home.path().join(".doominator")).unwrap();
+    let left = format!("http://{host}/#old");
+    std::fs::write(home.path().join(".doominator/ui.url"), left).unwrap();
+    // A socket file with nobody we know behind it, where there are such files.
+    #[cfg(unix)]
+    let _other = std::os::unix::net::UnixListener::bind(home.path().join(".doominator/ui.sock"));
+    let ui = ui_in(Some(home));
+    assert_ne!(ui.host, host);
+    assert_eq!(ui.agents(), json!([]));
 }
 
 #[test]
