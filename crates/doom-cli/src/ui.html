@@ -497,7 +497,7 @@ const isBad = f => f.tests && !f.tests.passed && f.tests.before !== false
 const facts = f => el('div', { className: 'facts' }, ...f.said.split(/\n+|(?<=[.!?])\s+(?=[A-Z])/).filter(Boolean).slice(0, 3).concat(tested(f)).map(t => el('p', {}, ...inline(t))))
 const output = f => isBad(f) ? unfold(`${f.id} tests`, 'See the test output', el('pre', { textContent: f.tests.tail })) : null
 const stages = (f, other) => {
-  const all = [['copying', 'Making a separate copy'], ['joining', `Joining it with ${other}`], ['testing', 'Running the tests'], ...(f.step === 'fixing' ? [['fixing', 'Fixing what a test found']] : [])], now = all.findIndex(([s]) => s === f.step)
+  const all = [['copying', 'Making a separate copy'], ['joining', `Joining it with ${other}`], ['testing', 'Running the tests'], ...(f.step === 'comparing' ? [['comparing', 'A test failed. Checking if it failed before']] : []), ...(f.step === 'fixing' ? [['fixing', 'Fixing what a test found']] : [])], now = all.findIndex(([s]) => s === f.step)
   return el('ol', { className: 'steps' }, ...all.map(([, t], i) => el('li', { className: i < now ? 'done' : i === now ? 'now' : '', textContent: t })))
 }
 const question = f => {

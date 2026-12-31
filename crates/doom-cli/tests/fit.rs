@@ -267,10 +267,21 @@ fn a_claim_that_tests_pass_is_not_believed() {
         "cp '{}' cart.py; say 'All tests pass.'",
         place.at("bad.py").display()
     ));
+    // Notes what the person is told while the tests run.
+    let steps = place.at("steps");
+    let command = format!(
+        "cat ../state.json >> '{}'; python3 -m unittest -q",
+        steps.display()
+    );
+    place.doom("maya", &["fit", "tests", &command]);
     place.doom("maya", &["fit", "start", "--wait"]);
     let fit = place.fit("maya");
     assert_eq!(fit["tests"]["passed"], false, "{fit}");
     assert_eq!(fit["tests"]["before"], true, "{fit}");
+    // Running them again on the older code can take long, so it is said.
+    let steps = std::fs::read_to_string(steps).unwrap();
+    let steps: String = steps.split_whitespace().collect();
+    assert!(steps.contains(r#""step":"comparing""#), "{steps}");
 }
 
 #[test]

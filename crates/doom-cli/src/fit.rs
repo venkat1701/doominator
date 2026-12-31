@@ -876,8 +876,9 @@ impl Fit {
     }
 
     /// Whether the tests pass on this person's work alone.
-    fn passed_before(&self) -> Result<Option<bool>, Error> {
+    fn passed_before(&mut self) -> Result<Option<bool>, Error> {
         let repo = Repo::at(Path::new(&self.root))?;
+        self.step("comparing")?;
         let copy = fresh(self, "before", &self.base, &repo)?;
         let tests = run_tests(self, &copy)?;
         std::fs::remove_dir_all(copy)?;

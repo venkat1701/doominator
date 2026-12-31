@@ -172,6 +172,7 @@ const DOING: Record<string, string> = {
   fixing: 'fixing what a test found',
   checking: 'checking the other agent’s version',
   testing: 'running the tests',
+  comparing: 'checking if the failed test failed before',
   next: 'starting soon',
 }
 const other = (fit: Fit) => (fit.with === 'main' ? fit.who : `${fit.who}’s work`)
