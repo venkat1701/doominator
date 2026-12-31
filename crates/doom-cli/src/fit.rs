@@ -539,6 +539,25 @@ fn kill(id: u32) {
         .status();
 }
 
+/// The command as a person would type it, quotes included.
+fn shell(command: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // `cmd` doesn't read quotes the way other programs do. With `/S` it
+        // takes off the outer two and leaves the rest alone.
+        let mut shell = Command::new("cmd");
+        shell.raw_arg(format!("/D /S /C \"{command}\""));
+        shell
+    }
+    #[cfg(not(windows))]
+    {
+        let mut shell = Command::new("sh");
+        shell.args(["-c", command]);
+        shell
+    }
+}
+
 /// Run the project's tests in `copy`. Nothing when it has none.
 fn run_tests(fit: &Fit, copy: &Path) -> Result<Option<Tests>, Error> {
     let saved = Repo::at(Path::new(&fit.root))?;
@@ -547,9 +566,8 @@ fn run_tests(fit: &Fit, copy: &Path) -> Result<Option<Tests>, Error> {
         return Ok(None);
     };
     let mut said = tempfile::tempfile()?;
-    let mut shell = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    let mut shell = shell(&command);
     shell
-        .args([if cfg!(windows) { "/C" } else { "-c" }, &command])
         .current_dir(copy)
         .stdin(Stdio::null())
         .stdout(said.try_clone()?)

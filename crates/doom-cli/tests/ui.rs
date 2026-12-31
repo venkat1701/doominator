@@ -385,7 +385,6 @@ fn the_day_keeps_when_an_agent_worked_and_when_it_waited() {
 }
 
 /// A project whose main moved on in the same line as the work in it.
-#[cfg(unix)]
 fn behind_main(home: &Path) -> std::path::PathBuf {
     let dir = home.join("shop");
     std::fs::create_dir_all(&dir).unwrap();
@@ -408,13 +407,14 @@ fn behind_main(home: &Path) -> std::path::PathBuf {
     git(&["update-ref", "refs/remotes/origin/main", "tax"]);
     git(&["switch", "-q", "main"]);
     write("def total(items, off=0):\n    return sum(items) - off\n");
-    dir.canonicalize().unwrap()
+    // Windows writes the whole path in a way that few programs take.
+    let whole = dir.canonicalize().unwrap();
+    let plain = whole.to_str().unwrap().trim_start_matches(r"\\?\");
+    plain.into()
 }
 
-#[cfg(unix)]
 #[test]
 fn work_is_fitted_and_used_from_the_page() {
-    use std::os::unix::fs::PermissionsExt;
     let ui = ui();
     let dir = behind_main(ui.home.path());
     let bin = ui.home.path().join("bin");
@@ -425,8 +425,14 @@ fn work_is_fitted_and_used_from_the_page() {
         both.replace('\n', "\\n")
     );
     std::fs::write(bin.join("claude"), script).unwrap();
-    let all = PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(bin.join("claude"), all).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let all = PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(bin.join("claude"), all).unwrap();
+    }
+    #[cfg(windows)]
+    std::fs::write(bin.join("claude.cmd"), "@sh \"%~dp0claude\" %*\r\n").unwrap();
 
     let ask = |body: Value| ui.page("POST", "/api/fit", &body);
     let fits = || ui.page("GET", "/api/state?since=0", &json!({})).1["fits"].clone();
@@ -452,7 +458,11 @@ fn work_is_fitted_and_used_from_the_page() {
         (&json!("Both work."), &Value::Null)
     );
     assert_eq!(one["session"], Value::Null);
-    let cart = || std::fs::read_to_string(dir.join("cart.py")).unwrap();
+    // Git for Windows may write files with its own line endings.
+    let cart = || {
+        let text = std::fs::read_to_string(dir.join("cart.py")).unwrap();
+        text.replace("\r\n", "\n")
+    };
     assert_ne!(cart(), both);
     assert_eq!(ask(json!({ "act": "use", "id": one["id"] })).0, 200);
     assert_eq!(cart(), both);

@@ -1,8 +1,6 @@
 //! Joining work in a separate copy. A script stands in for Claude Code here.
-#![cfg(unix)]
 
 use serde_json::Value;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
@@ -48,7 +46,9 @@ impl Place {
     }
 
     fn read(&self, name: &str) -> String {
-        std::fs::read_to_string(self.at(name)).unwrap()
+        // Git for Windows may write files with its own line endings.
+        let text = std::fs::read_to_string(self.at(name)).unwrap();
+        text.replace("\r\n", "\n")
     }
 
     /// Each line of `script` is what `claude` does; `$N` says which call it is.
@@ -60,7 +60,14 @@ impl Place {
         );
         let path = self.at("bin/claude");
         std::fs::write(&path, text).unwrap();
-        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        // Git for Windows brings the shell that runs the script.
+        #[cfg(windows)]
+        std::fs::write(self.at("bin/claude.cmd"), "@sh \"%~dp0claude\" %*\r\n").unwrap();
     }
 
     fn prompt(&self) -> String {
@@ -68,15 +75,14 @@ impl Place {
     }
 
     fn try_doom(&self, dir: &str, args: &[&str]) -> (bool, String) {
-        let path = format!(
-            "{}:{}",
-            self.at("bin").display(),
-            std::env::var("PATH").unwrap()
-        );
+        let old = std::env::var_os("PATH").unwrap();
+        let path = std::iter::once(self.at("bin")).chain(std::env::split_paths(&old));
+        let path = std::env::join_paths(path).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_doom"))
             .args(args)
             .current_dir(self.at(dir))
             .env("HOME", self.at("home"))
+            .env("USERPROFILE", self.at("home"))
             .env("PATH", path)
             .output()
             .unwrap();
@@ -110,7 +116,10 @@ impl Place {
     fn fit(&self, dir: &str) -> Value {
         let all: Value = serde_json::from_str(&self.doom(dir, &["fit", "list"])).unwrap();
         let root = self.at(dir).canonicalize().unwrap();
-        let mine = |one: &&Value| Path::new(one["root"].as_str().unwrap()) == root;
+        let mine = |one: &&Value| {
+            let at = Path::new(one["root"].as_str().unwrap());
+            at.canonicalize().unwrap() == root
+        };
         let mut all: Vec<Value> = all
             .as_array()
             .unwrap()
@@ -269,10 +278,17 @@ fn a_claim_that_tests_pass_is_not_believed() {
     ));
     // Notes what the person is told while the tests run.
     let steps = place.at("steps");
-    let command = format!(
-        "cat ../state.json >> '{}'; python3 -m unittest -q",
-        steps.display()
-    );
+    let command = if cfg!(windows) {
+        format!(
+            "type ..\\state.json >> \"{}\" & python -m unittest -q",
+            steps.display()
+        )
+    } else {
+        format!(
+            "cat ../state.json >> '{}'; python3 -m unittest -q",
+            steps.display()
+        )
+    };
     place.doom("maya", &["fit", "tests", &command]);
     place.doom("maya", &["fit", "start", "--wait"]);
     let fit = place.fit("maya");

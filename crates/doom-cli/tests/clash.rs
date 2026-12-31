@@ -66,8 +66,7 @@ fn uncommitted_work_is_compared_with_a_branch() {
 fn windows_line_endings_are_not_an_edit() {
     let dir = repo("check(user)", "check(user, 1)");
     let path = dir.path().join("auth.py");
-    let text = std::fs::read_to_string(&path).unwrap();
-    let windows = text.replace('\n', "\r\n");
+    let windows = AUTH.replace('\n', "\r\n");
     std::fs::write(&path, &windows).unwrap();
     let (code, text) = doom(dir.path(), &["clash", "theirs"]);
     assert_eq!(code, Some(0), "{text}");
