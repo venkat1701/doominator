@@ -12,16 +12,16 @@ Keeps a team's Claude Code agents from breaking each other's work.
 [FAQ](#faq) •
 [Known issues](#known-issues)
 
-<img src=".github/assets/team.png" alt="The Team page: five people, and two agents agreeing to use a renamed function" width="100%">
+<img src=".github/assets/team.png" alt="The Factory page: work moves from Making through Fitting and Ready into main, with one decision waiting for two people" width="100%">
 
-<sub>The Team page, with example data</sub>
+<sub>The Factory page, with example data</sub>
 
 </div>
 
 doominator is a Claude Code plugin and a small Rust program. It compares what
 everyone on the team is changing, while they are still changing it. If two
-people's work doesn't fit together, their agents message each other and sort it
-out.
+people's work doesn't fit together, their agents join it in a separate copy, run
+the tests and show both people the result.
 
 For example, Arjun renames `sign_in` to `log_in` while you add an `admin.py`
 that calls `sign_in`. Git merges the two without a conflict, and the import
@@ -82,8 +82,8 @@ plugin/bin/doom setup
 
 ## Usage
 
-Start `claude` in your project as usual. It now warns you about clashes with any
-branch your teammates have pushed.
+Start `claude` in your project as usual. It now tells you when your
+work stops fitting with main or with a branch a teammate has pushed.
 
 To include work that isn't pushed yet, and to let the agents talk to each other,
 connect your computers. One person types this in the project:
@@ -109,6 +109,7 @@ Some other commands:
 
 ```
 /doom                                     open the side panel
+/doom fit                                 fit your work together with main
 /doom ask Arjun is sign_out still used?   ask a teammate's agent
 /doom talk                                read what the agents said
 /doom remember Amounts are in cents       propose a team decision
@@ -131,17 +132,28 @@ for Python, TypeScript, JavaScript, Java, Go and Rust.
 The check runs after each edit and doesn't use a model. On a generated repo with
 6,000 files and 8 teammates it took 0.24 s.
 
-### Agents that settle clashes
+### Fitting work together
 
-The agent that has read more of the code around a clash proposes a fix. The
-other one accepts, or makes one counter-offer. If they still disagree, or if it
-touches security, payments or stored data, they stop and ask you.
+When your work no longer fits main, press "Fit it together". Claude joins the two
+in a separate copy, doominator runs the project's tests there, and you see what
+came out before anything of yours changes. "Use this" backs up your files first,
+and you can undo it.
+
+Between two people, the agent that has read more of the code joins both sides.
+The other one checks whether what its person asked for still works. If it
+doesn't, it adds a test that shows it, and the first agent fixes that. When both
+can't be had, or after two tries, both people get the same question, with what
+would happen for each answer.
+
+This starts by itself once both agents are idle, after you have allowed it for
+the project.
 
 ### A page for all your agents
 
 `doom ui` opens a local page with every session that has the plugin.
 You can start an agent, reply to it, stop it, or answer its permission prompts. The
-Team view at the top of this README is part of it.
+Factory view at the top of this README shows where everyone's work is on its way
+to main.
 
 ### Memory
 
@@ -192,9 +204,17 @@ back, but that check is a guess, so don't rely on it.
 
 ### Does it use my Claude limits?
 
-Finding clashes doesn't. Agents talking to each other does. doominator starts at
-most 12 turns by itself per session, and the page shows how many tokens they
-used.
+Finding clashes doesn't. Fitting work together does. It runs outside your
+conversation, with Sonnet, and each Claude run stops at $3. A session starts at
+most 6 of these and 12 turns by itself. The page shows what they used. Small
+trials with Haiku cost about half a cent each; big changes will cost more.
+
+### Does it run my teammates' code?
+
+Fitting two people's work together runs the project's tests on the joined code,
+which includes theirs. It does that on your computer, in a separate copy, with
+your user's permissions. Agents only do this by themselves after you press "Let
+the agents settle it" for that project. `doom fit allow --no` turns it off again.
 
 ### What if someone is offline?
 
@@ -212,6 +232,8 @@ needs Claude Code.
 
 - No real team has used it yet. It has been tested with pairs of live agents on
   one computer.
+- Fitting work together is new. It has been tried with real agents on small
+  projects only, not on a large change or between two computers.
 - Connecting two computers directly is new. In our tests between different networks
   the data always went through a relay.
 - A backend field and the frontend code that reads it aren't connected if they

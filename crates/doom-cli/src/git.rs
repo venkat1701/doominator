@@ -41,6 +41,9 @@ pub enum Error {
     Io(#[from] std::io::Error),
 }
 
+/// Says which version made with a teammate the files hold.
+pub const FITTED: &str = "doom-fitted";
+
 /// A file that differs between two trees: its contents by id, `None` where it
 /// does not exist or is not a plain file.
 pub struct Edit {
@@ -52,8 +55,11 @@ pub struct Edit {
 
 /// The working copy as it is now, without reading any file.
 pub struct Work {
-    root: PathBuf,
+    pub root: PathBuf,
     pub head: String,
+    /// Commits whose work is in these files though HEAD does not have them:
+    /// a merge not committed yet, or a version made with a teammate.
+    joined: Vec<String>,
     pub branch: Option<String>,
     /// Everything that may differ from HEAD, tracked or not.
     files: Vec<String>,
@@ -220,7 +226,8 @@ impl Repo {
         }
         files.sort_unstable();
         files.dedup();
-        let mut seen = head.clone();
+        let joined = self.joined_in(root, &head, branch.as_deref())?;
+        let mut seen = format!("{head} {}", joined.join(" "));
         for path in &files {
             let _ = match root.join(path).symlink_metadata() {
                 Ok(m) => write!(seen, "\0{path}\0{}", crate::system::stamp(&m)),
@@ -231,11 +238,56 @@ impl Repo {
         Ok(Work {
             root: root.to_owned(),
             tracked,
+            joined,
             head,
             branch,
             files,
             mark,
         })
+    }
+
+    fn joined_in(
+        &self,
+        root: &Path,
+        head: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<String>, Error> {
+        let dir = git_dir(root)?;
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+        let mut joined: Vec<String> = read("MERGE_HEAD").lines().map(str::to_owned).collect();
+        // Counts on the branch it was used on, as long as that goes forward.
+        if let [on, from, commit] = read(FITTED).lines().collect::<Vec<_>>()[..]
+            && on == branch.unwrap_or_default()
+            && self.has(from, head)?
+            && self.commit(commit).is_ok()
+        {
+            joined.push(commit.to_owned());
+        }
+        Ok(joined)
+    }
+
+    /// Whether `commit` is part of the history of `of`.
+    pub fn has(&self, commit: &str, of: &str) -> Result<bool, Error> {
+        let args = ["merge-base", "--is-ancestor", commit, of];
+        Ok(self.git().args(args).output()?.status.success())
+    }
+
+    /// The commit whose history these files have.
+    pub fn base(&self, work: &Work) -> Result<String, Error> {
+        if work.joined.is_empty() {
+            return Ok(work.head.clone());
+        }
+        let mut parents = vec![work.head.as_str()];
+        parents.extend(work.joined.iter().map(String::as_str));
+        // What was joined holds all of HEAD until something is committed on
+        // top. It is what both sides go on from, so its files count then.
+        let mut from = &work.head;
+        for one in &work.joined {
+            if self.has(&work.head, one)? {
+                from = one;
+            }
+        }
+        self.joint(&self.tree_of(from)?, &parents)
     }
 
     /// HEAD plus the changed files `wanted` accepts, as a tree.
@@ -347,16 +399,23 @@ impl Repo {
             let start = self.tree_of(&self.starts(one.0, two.0)?[0])?;
             tree = self.overlay(one.1, &start, two.1)?;
         }
-        let dates = self.run(&["show", "-s", "--format=%ct", one.0, two.0])?;
+        let made = self.joint(&tree, &[one.0, two.0])?;
+        Ok((made, tree))
+    }
+
+    /// A commit with the history of all of these. The same input gives the
+    /// same commit.
+    pub fn joint(&self, tree: &str, parents: &[&str]) -> Result<String, Error> {
+        let show = [&["show", "-s", "--format=%ct"], parents].concat();
+        let dates = self.run(&show)?;
         let date = dates.lines().filter_map(|d| d.parse::<i64>().ok()).max();
         let date = format!("@{} +0000", date.unwrap_or_default());
         let mut git = self.git();
-        git.args(["commit-tree", &tree, "-p", one.0, "-p", two.0])
-            .args(["-m", "doominator"])
+        git.args(["commit-tree", tree, "-m", "doominator"])
+            .args(parents.iter().flat_map(|parent| ["-p", parent]))
             .env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date);
-        let made = checked(git.output()?)?;
-        Ok((made.trim().to_owned(), tree))
+        Ok(checked(git.output()?)?.trim().to_owned())
     }
 
     /// `tree` with what changed between two others put over it.
@@ -566,18 +625,17 @@ impl Repo {
         Ok(found.map(str::to_owned).collect())
     }
 
-    /// Shared work, with a note for teammates.
-    pub fn work_commit(&self, tree: &str, head: &str, note: &str) -> Result<String, Error> {
-        let args = [
-            "commit-tree",
-            tree,
-            "-p",
-            head,
-            "-m",
-            "doominator",
-            "-m",
-            note,
-        ];
+    /// Shared work, with a note for teammates. What is in `more` travels along.
+    pub fn work_commit(
+        &self,
+        tree: &str,
+        head: &str,
+        more: &[String],
+        note: &str,
+    ) -> Result<String, Error> {
+        let mut args = vec!["commit-tree", tree, "-p", head];
+        args.extend(more.iter().flat_map(|one| ["-p", one]));
+        args.extend(["-m", "doominator", "-m", note]);
         Ok(self.run(&args)?.trim().to_owned())
     }
 
@@ -737,6 +795,188 @@ impl Repo {
         Ok(Ok(copy))
     }
 
+    /// These files as a repository of their own, on `commit`. It borrows this
+    /// one's objects but has no remote, no hooks and no connection to a team.
+    pub fn copy(&self, to: &Path, commit: &str) -> Result<(), Error> {
+        std::fs::create_dir_all(to)?;
+        let format = self.run(&["rev-parse", "--show-object-format"])?;
+        let format = format!("--object-format={}", format.trim());
+        plain(to, &["init", "--quiet", "--template=", &format])?;
+        let objects = to.join(".git/objects");
+        std::fs::create_dir_all(objects.join("info"))?;
+        // Git reads this file with forward slashes on every system.
+        let from = self.objects.display().to_string().replace('\\', "/");
+        std::fs::write(objects.join("info/alternates"), from + "\n")?;
+        copy_all(&self.scratch.path().join("objects"), &objects)?;
+        std::fs::create_dir_all(to.join(".git/info"))?;
+        std::fs::write(
+            to.join(".git/info/exclude"),
+            "/node_modules\n/.venv\n/venv\n",
+        )?;
+        for (name, value) in [
+            ("core.hooksPath", "/dev/null"),
+            ("user.name", "doominator"),
+            ("user.email", "doominator"),
+            ("commit.gpgSign", "false"),
+            ("merge.conflictStyle", "diff3"),
+        ] {
+            plain(to, &["config", name, value])?;
+        }
+        plain(to, &["checkout", "--quiet", "-B", "doominator", commit])?;
+        Ok(())
+    }
+
+    /// Keep a commit that was made in a copy.
+    pub fn take(&self, copy: &Path, commit: &str, name: &str) -> Result<(), Error> {
+        plain(copy, &["update-ref", "refs/heads/result", commit])?;
+        let mut fetch = Command::new(doom_p2p::git());
+        fetch
+            .current_dir(&self.root)
+            .args(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"])
+            .args(["--no-recurse-submodules", "--no-auto-maintenance"])
+            .arg(copy)
+            .arg(format!("+refs/heads/result:{name}"));
+        checked(silent(&mut fetch).output()?).map(|_| ())
+    }
+
+    pub fn drop_ref(&self, name: &str) -> Result<(), Error> {
+        plain(&self.root, &["update-ref", "-d", name]).map(|_| ())
+    }
+
+    /// The latest work that reached `main`: what it was called, and when.
+    pub fn landed(&self, main: &str) -> Result<Vec<(String, i64)>, Error> {
+        let args = ["log", "--first-parent", "--max-count=5", "--since=7.days"];
+        let found = self
+            .git()
+            .args(args)
+            .args(["--format=%ct%x00%s%x00%b%x01", main])
+            .output()?;
+        let found = checked(found)?;
+        let read = |entry: &str| {
+            let mut fields = entry.trim_start().splitn(3, '\0');
+            let at = fields.next()?.parse().ok()?;
+            let title = fields.next()?;
+            // GitHub puts the title of a pull request below its own line.
+            let body = fields.next()?.lines().find(|line| !line.trim().is_empty());
+            let title = match body {
+                Some(body) if title.starts_with("Merge pull request ") => body,
+                _ => title,
+            };
+            Some((title.to_owned(), at))
+        };
+        Ok(found.split('\u{1}').filter_map(read).collect())
+    }
+
+    /// Put `result` into a working copy: what changed on both sides since
+    /// `start`, joined. Everything it changes is kept in `keep` first.
+    pub fn bring_in(
+        &self,
+        work: &Work,
+        start: &str,
+        result: &str,
+        keep: &Path,
+    ) -> Result<Vec<String>, Error> {
+        let tree = self.tree(work, |_| true)?;
+        let now = self.commit_tree(&tree, Some(start))?;
+        let (merged, left) = self.merge(&now, result)?;
+        let refuse = |files: &[String]| {
+            Err(Error::Refused(format!(
+                "you changed the same lines since: {}. Fit it together again",
+                files.join(", ")
+            )))
+        };
+        if !left.is_empty() {
+            return refuse(&left);
+        }
+        let args = ["diff-tree", "-r", "-z", "--no-renames", "--name-only"];
+        let changed = self.git().args(args).args([&tree, &merged]).output()?;
+        let changed = list(&changed.stdout);
+        let known = self.names(&tree, &changed)?;
+        let stays = self.names(&merged, &changed)?;
+        // One that Git ignores is in no tree, so nothing above looked at it.
+        let hidden: Vec<String> = changed
+            .iter()
+            .filter(|path| !known.contains(*path))
+            .filter(|path| work.root.join(path).symlink_metadata().is_ok())
+            .cloned()
+            .collect();
+        if !hidden.is_empty() {
+            return refuse(&hidden);
+        }
+        for path in &known {
+            let to = keep.join(path);
+            std::fs::create_dir_all(to.parent().expect("it is in a folder"))?;
+            // A link is kept by Git alone, and a folder is another repository.
+            let from = work.root.join(path);
+            if from.symlink_metadata().is_ok_and(|about| about.is_file()) {
+                std::fs::copy(from, to)?;
+            }
+        }
+        for path in changed.iter().filter(|path| !stays.contains(*path)) {
+            std::fs::remove_file(work.root.join(path))?;
+        }
+        let index = self.scratch.path().join("result");
+        let git = |args: &[&str]| {
+            let mut git = self.git();
+            git.env("GIT_INDEX_FILE", &index).args(args);
+            git.current_dir(&work.root);
+            git
+        };
+        checked(git(&["read-tree", &merged]).output()?)?;
+        let paths = stays.iter().fold(String::new(), |all, p| all + p + "\0");
+        feed(
+            &mut git(&["checkout-index", "--force", "-z", "--stdin"]),
+            paths.as_bytes(),
+        )?;
+        Ok(changed)
+    }
+
+    /// Which of these paths a tree has.
+    fn names(
+        &self,
+        tree: &str,
+        paths: &[String],
+    ) -> Result<std::collections::BTreeSet<String>, Error> {
+        // Asked for all at once: a long list does not fit on a command line.
+        let args = ["ls-tree", "-r", "-z", "--full-tree", "--name-only", tree];
+        let all = list(&self.git().args(args).output()?.stdout);
+        let wanted: std::collections::BTreeSet<&String> = paths.iter().collect();
+        Ok(all
+            .into_iter()
+            .filter(|path| wanted.contains(path))
+            .collect())
+    }
+
+    /// Tell Git these files hold a merge with `other`, for the next commit to
+    /// record. Files it did not know before stay unknown to it.
+    pub fn start_merge(
+        &self,
+        work: &Work,
+        changed: &[String],
+        other: &str,
+        name: &str,
+    ) -> Result<(), Error> {
+        let paths = changed.iter().chain(&work.tracked);
+        let paths = paths.fold(String::new(), |all, p| all + p + "\0");
+        let mut git = Command::new(doom_p2p::git());
+        git.current_dir(&work.root)
+            .args(["update-index", "--add", "--remove", "-z", "--stdin"]);
+        feed(&mut git, paths.as_bytes())?;
+        let dir = git_dir(&work.root)?;
+        std::fs::write(dir.join("MERGE_MSG"), format!("Merge {name}\n"))?;
+        std::fs::write(dir.join("MERGE_MODE"), "no-ff")?;
+        std::fs::write(dir.join("MERGE_HEAD"), format!("{other}\n"))?;
+        Ok(())
+    }
+
+    /// Remember that these files hold a version made with a teammate.
+    pub fn start_from(&self, work: &Work, commit: &str) -> Result<(), Error> {
+        let on = work.branch.as_deref().unwrap_or_default();
+        let text = format!("{on}\n{}\n{commit}\n", work.head);
+        std::fs::write(git_dir(&work.root)?.join(FITTED), text)?;
+        Ok(())
+    }
+
     fn git(&self) -> Command {
         let mut git = Command::new(doom_p2p::git());
         let mut others = OsString::from(&self.objects);
@@ -756,6 +996,51 @@ impl Repo {
     fn run(&self, args: &[&str]) -> Result<String, Error> {
         checked(self.git().args(args).output()?)
     }
+}
+
+/// Where a working copy keeps what is its own.
+pub fn git_dir(root: &Path) -> Result<PathBuf, Error> {
+    let dir = root.join(".git");
+    if dir.is_dir() {
+        return Ok(dir);
+    }
+    let text = std::fs::read_to_string(dir)?;
+    let to = text.trim().strip_prefix("gitdir:").unwrap_or_default();
+    Ok(root.join(to.trim()))
+}
+
+/// Something half done here that a merge would get mixed up with.
+pub fn is_busy(root: &Path) -> Result<bool, Error> {
+    let dir = git_dir(root)?;
+    let names = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
+    let more = ["rebase-merge", "rebase-apply"];
+    Ok(names
+        .iter()
+        .chain(&more)
+        .any(|name| dir.join(name).exists()))
+}
+
+/// Git in another folder, whatever was set around doominator.
+pub fn plain(dir: &Path, args: &[&str]) -> Result<String, Error> {
+    let mut git = Command::new(doom_p2p::git());
+    for name in doom_p2p::NOT_OURS {
+        git.env_remove(name);
+    }
+    checked(silent(git.current_dir(dir).args(args)).output()?)
+}
+
+fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for one in std::fs::read_dir(from)? {
+        let one = one?;
+        let to = to.join(one.file_name());
+        if one.file_type()?.is_dir() {
+            copy_all(&one.path(), &to)?;
+        } else if !to.exists() {
+            std::fs::copy(one.path(), to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Never asks for a password: with nobody watching, it would hang.

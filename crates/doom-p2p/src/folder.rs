@@ -25,7 +25,7 @@ const INVITE_LIFE: Duration = Duration::from_secs(7 * 86_400);
 const MOST_ASKS: usize = 20;
 
 /// Set when git runs doominator, as in a hook, and would point it elsewhere.
-const NOT_OURS: [&str; 6] = [
+pub const NOT_OURS: [&str; 6] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",

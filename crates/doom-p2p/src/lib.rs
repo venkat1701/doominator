@@ -8,8 +8,8 @@ mod program;
 mod seal;
 mod wire;
 
-pub use background::{erase, pipe, serve};
-pub use folder::{Asking, Folder};
+pub use background::{alone, erase, pipe, serve};
+pub use folder::{Asking, Folder, NOT_OURS};
 pub use invite::{Invite, Mark};
 pub use node::{Contact, Join, Status, run};
 pub use program::git;

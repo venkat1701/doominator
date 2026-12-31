@@ -45,6 +45,26 @@ export type Memo = {
   forget: boolean
 }
 
+/** Two sides' work being joined in a separate copy, as `doom fit list` has it. */
+export type Fit = {
+  id: string
+  root: string
+  /** `main`, or a teammate's device. */
+  with: string
+  who: string
+  lead: boolean
+  title: string | null
+  files: Record<string, number>
+  stage: 'working' | 'waiting' | 'question' | 'ready' | 'used' | 'failed'
+  step: string
+  said: string
+  tests: { passed: boolean; count: number | null; before: boolean | null } | null
+  question: { text: string; options: string[] } | null
+  mine: number | null
+  theirs: number | null
+  error: string | null
+}
+
 /** What `doom sync --json` prints. */
 export type Team = {
   me: string
@@ -58,7 +78,13 @@ export type Team = {
   /** A file that changes each time a teammate's work arrives directly. */
   arrived?: { file: string; mark: string } | null
   /** This person's work against the main line. */
-  main?: { branch: string; clashes: string[] } | null
+  main?: {
+    branch: string
+    clashes: string[]
+    landed?: { title: string; at: number }[]
+  } | null
+  /** Whether agents may settle things in a separate copy by themselves. */
+  may_try?: boolean
   /** Set when teammates' computers connect to each other directly. */
   direct?: {
     online: boolean
@@ -75,6 +101,8 @@ export type Team = {
     clashes: string[]
     /** Between their work and the main line. */
     main?: string[]
+    main_fit?: { stage: Fit['stage']; step: string } | null
+    is_asked?: boolean
     state: 'clear' | 'clash' | 'waiting' | 'agreed' | 'people'
     plan: string | null
     said: string[]
@@ -97,6 +125,7 @@ declare module 'claude-code' {
       own: Shaped<Memo[]>
       spent: Shaped<Spent>
       hidden: string
+      fits: Shaped<Fit[]>
       picked: string
       view: 'people' | 'map'
       /** The file whose clashes are unfolded in the panel. */

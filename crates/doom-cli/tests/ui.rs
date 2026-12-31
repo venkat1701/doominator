@@ -384,25 +384,89 @@ fn the_day_keeps_when_an_agent_worked_and_when_it_waited() {
     assert_eq!((seen("a"), seen("b")), (Some(2), Some(1)));
 }
 
-#[test]
-fn the_map_lists_the_files_of_an_open_project_only() {
-    let ui = ui();
-    let dir = ui.home.path().join("shop");
-    std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("src/cart é.py"), "").unwrap();
-    std::fs::write(dir.join("private.txt"), "").unwrap();
+/// A project whose main moved on in the same line as the work in it.
+fn behind_main(home: &Path) -> std::path::PathBuf {
+    let dir = home.join("shop");
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |text: &str| std::fs::write(dir.join("cart.py"), text).unwrap();
     let git = |args: &[&str]| {
-        let done = Command::new("git").args(args).current_dir(&dir).status();
+        let done = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&dir)
+            .status();
         assert!(done.unwrap().success());
     };
-    git(&["init", "-q"]);
-    git(&["add", "src"]);
-    let files = |id: &str| ui.page("POST", "/api/files", &json!({ "id": id }));
-    assert_eq!(files("a").0, 404);
+    git(&["init", "-q", "-b", "main"]);
+    write("def total(items):\n    return sum(items)\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "start"]);
+    git(&["switch", "-qc", "tax"]);
+    write("def total(items, tax=0):\n    return sum(items) + tax\n");
+    git(&["commit", "-qam", "tax"]);
+    git(&["update-ref", "refs/remotes/origin/main", "tax"]);
+    git(&["switch", "-q", "main"]);
+    write("def total(items, off=0):\n    return sum(items) - off\n");
+    // Windows writes the whole path in a way that few programs take.
+    let whole = dir.canonicalize().unwrap();
+    let plain = whole.to_str().unwrap().trim_start_matches(r"\\?\");
+    plain.into()
+}
+
+#[test]
+fn work_is_fitted_and_used_from_the_page() {
+    let ui = ui();
+    let dir = behind_main(ui.home.path());
+    let bin = ui.home.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let both = "def total(items, tax=0, off=0):\n    return sum(items) + tax - off\n";
+    let script = format!(
+        "#!/bin/sh\ncat > /dev/null\nprintf '{}' > cart.py\nprintf '{{\"type\":\"result\",\"result\":\"Both work.\"}}\\n'\n",
+        both.replace('\n', "\\n")
+    );
+    std::fs::write(bin.join("claude"), script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let all = PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(bin.join("claude"), all).unwrap();
+    }
+    #[cfg(windows)]
+    std::fs::write(bin.join("claude.cmd"), "@sh \"%~dp0claude\" %*\r\n").unwrap();
+
+    let ask = |body: Value| ui.page("POST", "/api/fit", &body);
+    let fits = || ui.page("GET", "/api/state?since=0", &json!({})).1["fits"].clone();
+    // Only in a project that is open.
+    assert_eq!(ask(json!({ "act": "start", "path": dir })).0, 400);
     ui.session(
         "/report",
-        &json!({ "id": "a", "status": "idle", "path": dir.join("src"), "root": dir }),
+        &json!({ "id": "a", "status": "idle", "path": dir }),
     );
-    // Only what Git tracks, named from the top of the project.
-    assert_eq!(files("a"), (200, json!({ "files": ["src/cart é.py"] })));
+    assert_eq!(ask(json!({ "act": "tests", "id": "x" })).0, 400);
+    assert_eq!(
+        ask(json!({ "act": "start", "path": dir })),
+        (200, json!({}))
+    );
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while fits()[0]["stage"] != "ready" {
+        assert!(std::time::Instant::now() < until, "{}", fits());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let one = fits()[0].clone();
+    assert_eq!(
+        (&one["said"], &one["tests"]),
+        (&json!("Both work."), &Value::Null)
+    );
+    assert_eq!(one["session"], Value::Null);
+    // Git for Windows may write files with its own line endings.
+    let cart = || {
+        let text = std::fs::read_to_string(dir.join("cart.py")).unwrap();
+        text.replace("\r\n", "\n")
+    };
+    assert_ne!(cart(), both);
+    assert_eq!(ask(json!({ "act": "use", "id": one["id"] })).0, 200);
+    assert_eq!(cart(), both);
+    assert_eq!(fits()[0]["stage"], "used");
+    assert_eq!(ask(json!({ "act": "undo", "id": one["id"] })).0, 200);
+    assert_ne!(cart(), both);
 }

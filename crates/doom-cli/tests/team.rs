@@ -80,16 +80,21 @@ fn write(dir: &Path, file: &str, text: &str) {
 const DEVICE: &str = "from auth import sign_in\n\n\ndef check(user):\n    return sign_in(user)\n";
 
 #[test]
-fn the_one_who_uses_a_renamed_function_adapts_before_anyone_pushes() {
+fn a_rename_is_noticed_and_can_be_adapted_to_before_anyone_pushes() {
     let t = team();
     write(&t.arjun, "auth.py", &AUTH.replace("sign_in", "log_in"));
     write(&t.maya, "device.py", DEVICE);
     assert!(kinds(&t.arjun).is_empty());
-    let maya = sync(&t.maya);
-    assert_eq!(maya["todo"][0]["kind"], "adapt", "{maya}");
-    assert!(maya["todo"][0]["text"].as_str().unwrap().contains("log_in"));
-    // The one who made the change has nothing to do, so no tokens are spent.
-    assert!(kinds(&t.arjun).is_empty());
+    sync(&t.maya);
+    let both = [sync(&t.arjun), sync(&t.maya)];
+    let todo: Vec<_> = both
+        .iter()
+        .flat_map(|now| now["todo"].as_array().unwrap())
+        .collect();
+    // One of the two joins them, so tokens are spent once.
+    assert_eq!(todo.len(), 1, "{todo:?}");
+    assert_eq!(todo[0]["kind"], "fit");
+    assert!(todo[0]["text"].as_str().unwrap().contains("log_in"));
 
     let test = [
         "try",
@@ -120,7 +125,7 @@ fn the_one_who_uses_a_renamed_function_adapts_before_anyone_pushes() {
 }
 
 #[test]
-fn two_people_on_the_same_function_agree_with_one_exchange() {
+fn an_older_versions_proposal_can_still_be_settled() {
     let t = team();
     write(
         &t.maya,
@@ -135,11 +140,11 @@ fn two_people_on_the_same_function_agree_with_one_exchange() {
     sync(&t.maya);
     let (arjun, maya) = (kinds(&t.arjun), kinds(&t.maya));
     // Exactly one of them is asked to speak.
-    let (first, second, to_second, to_first) = if maya == ["propose"] {
+    let (first, second, to_second, to_first) = if maya == ["fit"] {
         assert!(arjun.is_empty(), "{arjun:?}");
         (&t.maya, &t.arjun, "Arjun", "Maya")
     } else {
-        assert_eq!((arjun, maya), (vec!["propose".into()], vec![]));
+        assert_eq!((arjun, maya), (vec!["fit".into()], vec![]));
         (&t.arjun, &t.maya, "Maya", "Arjun")
     };
     doom(
@@ -216,10 +221,10 @@ fn agents_look_at_a_removal_first_and_can_hand_it_to_the_people() {
     // It may only be a rename with an edit, which needs nobody's decision.
     let (arjun, maya) = (kinds(&t.arjun), kinds(&t.maya));
     let (first, to) = if maya.is_empty() {
-        assert_eq!(arjun, ["propose"]);
+        assert_eq!(arjun, ["fit"]);
         (&t.arjun, "Maya")
     } else {
-        assert_eq!((maya, arjun), (vec!["propose".into()], vec![]));
+        assert_eq!((maya, arjun), (vec!["fit".into()], vec![]));
         (&t.maya, "Arjun")
     };
     doom(
@@ -317,7 +322,7 @@ fn a_finished_talk_does_not_hide_a_later_clash() {
         sync(&t.maya);
         let ids = |dir| -> Vec<String> {
             let todo = sync(dir)["todo"].as_array().unwrap().clone();
-            let wanted = todo.iter().filter(|t| t["kind"] == "propose");
+            let wanted = todo.iter().filter(|t| t["kind"] == "fit");
             wanted.map(|t| t["id"].as_str().unwrap().into()).collect()
         };
         [ids(&t.arjun), ids(&t.maya)].concat()
@@ -330,7 +335,6 @@ fn a_finished_talk_does_not_hide_a_later_clash() {
     );
     let second = asked();
     assert_eq!(second.len(), 1, "still clashing, so someone must act");
-    assert_ne!(first, second, "it must count as new, or nobody is woken");
 }
 
 #[test]
@@ -638,9 +642,7 @@ fn the_agent_that_has_read_more_of_the_code_leads() {
         );
         assert_eq!(kinds(other), [""; 0]);
         let now = sync(knows);
-        assert_eq!(now["todo"][0]["kind"], "propose");
-        let text = now["todo"][0]["text"].as_str().unwrap();
-        assert!(text.contains("you lead"), "{text}");
+        assert_eq!(now["todo"][0]["kind"], "fit");
         let mut opened = now["links"][0]["opened"].as_array().unwrap().clone();
         opened.sort_by_key(|n| n.as_u64());
         assert_eq!(opened, [0, 1]);
