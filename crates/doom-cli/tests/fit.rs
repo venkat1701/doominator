@@ -277,10 +277,17 @@ fn a_claim_that_tests_pass_is_not_believed() {
 fn markers_left_behind_are_never_offered() {
     let place = Place::new();
     place.main_moves_on();
-    place.claude("say 'Done.'");
+    place.claude("say 'A hook blocks every edit.'");
     place.doom("maya", &["fit", "start", "--wait"]);
     let fit = place.fit("maya");
     assert_eq!(fit["stage"], "failed", "{fit}");
+    // The person reads why, and nothing is spent on trying the same again.
+    let error = fit["error"].as_str().unwrap();
+    assert!(
+        error.contains("cart.py") && error.contains("A hook blocks"),
+        "{error}"
+    );
+    assert_eq!(place.read("count").lines().count(), 2);
     let (done, _) = place.try_doom("maya", &["fit", "use", &place.id("maya")]);
     assert!(!done);
 }
@@ -472,6 +479,11 @@ fn a_copy_is_no_part_of_the_team_and_asks_for_no_commands() {
     place.doom("maya", &["fit", "start", "--wait"]);
     let seen = place.read("seen");
     assert!(seen.contains("--permission-mode dontAsk"), "{seen}");
+    // The person's own hooks may ask for a skill before an edit.
+    assert!(
+        seen.contains("Glob,Skill") && !seen.contains("Bash"),
+        "{seen}"
+    );
     assert!(
         seen.contains("--strict-mcp-config") && !seen.contains("Bash"),
         "{seen}"

@@ -595,7 +595,7 @@ fn ask(fit: &mut Fit, copy: &Path, prompt: &str, again: bool) -> Result<Said, Er
         .args([
             "--strict-mcp-config",
             "--tools",
-            "Read,Edit,Write,Grep,Glob",
+            "Read,Edit,Write,Grep,Glob,Skill",
         ])
         .args([
             "--allowedTools",
@@ -604,6 +604,8 @@ fn ask(fit: &mut Fit, copy: &Path, prompt: &str, again: bool) -> Result<Said, Er
             "Write(./**)",
             "Grep",
             "Glob",
+            // The person's hooks stay on, and may want a skill loaded first.
+            "Skill",
         ]);
     if let Some(session) = fit.session.as_ref().filter(|_| again) {
         claude.args(["--resume", session]);
@@ -815,6 +817,7 @@ impl Fit {
         parents: &[&str],
     ) -> Result<bool, Error> {
         let (mut prompt, mut again) = (prompt.to_owned(), again);
+        let mut before = Vec::new();
         for tried in 0..=TRIES {
             self.step(if tried == 0 { "joining" } else { "fixing" })?;
             let said = ask(self, copy, &prompt, again)?;
@@ -827,16 +830,23 @@ impl Fit {
             again = said.session.is_some();
             let left = unfinished(copy, open);
             if !left.is_empty() {
-                if tried == TRIES {
+                // Trying the same again would only cost more.
+                if tried == TRIES || left == before {
+                    let name = left[0].rsplit('/').next().unwrap_or(&left[0]);
+                    let more = match left.len() - 1 {
+                        0 => String::new(),
+                        n => format!(" and {n} more"),
+                    };
                     return Err(refused(format!(
-                        "Claude could not finish {}.",
-                        left.join(", ")
+                        "Claude could not finish {name}{more}. It said: {}",
+                        short(&self.said, 400)
                     )));
                 }
                 prompt = format!(
                     "These files still hold conflict markers: {}. Finish them, then end the same way as before.",
                     left.join(", ")
                 );
+                before = left;
                 continue;
             }
             self.result = Some(keep(self, copy, parents)?);
