@@ -7,7 +7,7 @@
 //! news arrives at once and nothing polls quickly.
 
 use crate::git::Error;
-use crate::{cache, launch, own, system};
+use crate::{cache, fit, launch, own, system};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -29,8 +29,8 @@ const OWN_EVERY: Duration = Duration::from_secs(5);
 /// The page draws the last twelve hours, one column for every ten minutes.
 const STEP: u64 = 600;
 const STEPS: u64 = 72;
-/// Past this many the map of a project shows only a part of it.
-const MOST_FILES: usize = 50_000;
+/// How soon a step of a joining shows on the page.
+const LOOK_EVERY: Duration = Duration::from_millis(800);
 const MAX_BODY: u64 = 4 * 1024 * 1024;
 
 #[derive(Default)]
@@ -57,6 +57,8 @@ struct State {
     /// Notes and decisions that are not about one project.
     own: Value,
     own_at: Option<Instant>,
+    /// Work being joined on this computer, in every project.
+    fits: Value,
     agents: BTreeMap<String, Agent>,
     /// For each ten minutes, who worked (1) and who waited for the person (2).
     day: Day,
@@ -127,6 +129,22 @@ pub fn serve(no_open: bool) -> Result<ExitCode, Error> {
             .and_then(|day| serde_json::from_slice(&day).ok())
             .unwrap_or_default();
         state.kept = Some(path);
+    }
+    {
+        // They run on their own, so what they write is all there is to see.
+        let hub = Arc::clone(&hub);
+        std::thread::spawn(move || {
+            loop {
+                let now = fit::shown();
+                let mut state = hub.lock();
+                if state.fits != now {
+                    state.fits = now;
+                    hub.touch(&mut state);
+                }
+                drop(state);
+                std::thread::sleep(LOOK_EVERY);
+            }
+        });
     }
     #[cfg(unix)]
     listen(&dir.join("ui.sock"), &hub)?;
@@ -355,6 +373,64 @@ impl Hub {
         }
     }
 
+    /// Start, use or drop a joining. In a program of its own, since it works
+    /// in the project's folder.
+    fn fit(&self, body: &Value) -> Result<Value, Error> {
+        let word = |name: &str| body[name].as_str().unwrap_or_default().trim().to_owned();
+        let act = word("act");
+        let option = body["option"].as_u64().unwrap_or_default().to_string();
+        let mut args = vec!["fit".to_owned(), act.clone()];
+        let mut place = None;
+        match act.as_str() {
+            "start" | "allow" | "go" => {
+                let path = word("path");
+                let is_open = self.lock().agents.values().any(|agent| {
+                    ["root", "path"]
+                        .iter()
+                        .any(|key| agent.report[key] == *path)
+                });
+                if !is_open {
+                    return Err(Error::Refused("open Claude in that project first".into()));
+                }
+                for name in ["with", "at"].iter().filter(|_| act == "start") {
+                    if !word(name).is_empty() {
+                        args.push(format!("--{name}={}", word(name)));
+                    }
+                }
+                if act == "start" && body["not_there"] == true {
+                    args.push("--not-there".into());
+                }
+                if act == "go" {
+                    args.extend(["--".into(), word("todo")]);
+                }
+                place = Some(path);
+            }
+            "use" | "undo" | "discard" | "stop" => args.extend(["--".into(), word("id")]),
+            "choose" => args.extend(["--".into(), word("id"), option]),
+            _ => return Err(Error::Refused("no such action".into())),
+        }
+        let mut doom = Command::new(std::env::current_exe()?);
+        doom.args(args).stdin(Stdio::null());
+        if let Some(place) = place {
+            doom.current_dir(place);
+        }
+        let done = doom.output()?;
+        if !done.status.success() {
+            let why = String::from_utf8_lossy(&done.stderr);
+            let why = why.trim().trim_start_matches("doom: ");
+            return Err(Error::Refused(why.to_owned()));
+        }
+        let now = fit::shown();
+        let mut state = self.lock();
+        state.fits = now;
+        // What fits and what doesn't may have changed with it.
+        for agent in state.agents.values_mut() {
+            agent.orders.push(json!({ "kind": "sync" }));
+        }
+        self.touch(&mut state);
+        Ok(json!({}))
+    }
+
     /// What the page asks of this computer, and of no one session.
     fn own(&self, url: &str, body: &Value) -> Option<Reply> {
         let word = |name: &str| body[name].as_str().unwrap_or_default().trim();
@@ -367,6 +443,7 @@ impl Hub {
                 let id = launch::start(plugin().as_deref(), word("path"), word("task"));
                 id.map(|id| json!({ "id": id }))
             }
+            "/api/fit" => self.fit(body),
             "/api/close" => launch::stop(word("id")).map(|()| {
                 let mut state = self.lock();
                 state.agents.remove(word("id"));
@@ -450,7 +527,7 @@ impl Hub {
                 .collect();
             return (
                 200,
-                json!({ "version": state.version, "agents": agents, "own": state.own, "day": state.day, "start": start() }),
+                json!({ "version": state.version, "agents": agents, "own": state.own, "fits": state.fits, "day": state.day, "start": start() }),
             );
         }
         let Some(body) = body(request) else {
@@ -464,15 +541,6 @@ impl Hub {
             return (404, json!({ "error": "that session has closed" }));
         };
         match url.as_str() {
-            "/api/files" => {
-                let root = ["root", "path"].map(|key| agent.report[key].as_str());
-                let root = root.into_iter().flatten().next().map(str::to_owned);
-                drop(state);
-                return (
-                    200,
-                    json!({ "files": root.map_or(vec![], |root| files(&root)) }),
-                );
-            }
             "/api/send" => {
                 let text = body["text"].as_str().unwrap_or_default().trim();
                 if text.is_empty() {
@@ -529,22 +597,6 @@ impl Hub {
         this.touch(&mut state);
         (200, json!({}))
     }
-}
-
-/// The files Git tracks in a project, for the map of it. They stay on this
-/// computer: only the page asks.
-fn files(root: &str) -> Vec<String> {
-    let out = Command::new(doom_p2p::git())
-        .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output();
-    let names = out.map(|out| out.stdout).unwrap_or_default();
-    String::from_utf8_lossy(&names)
-        .split_terminator('\0')
-        .take(MOST_FILES)
-        .map(str::to_owned)
-        .collect()
 }
 
 fn answer(mut request: Request, reply: impl FnOnce(&mut Request) -> Reply) {

@@ -27,6 +27,8 @@ const PANEL = {
 
 const TIMER: { each?: (ms: number) => any } = {}
 const NEWER = { version: '' }
+// What `doom fit list` answers.
+const JOINED: { list: object[] } = { list: [] }
 
 // Stands in for the machine: git's list of branches, and the doom program.
 const machine = (
@@ -72,6 +74,7 @@ const machine = (
     if (e.argv[1] === 'sync')
       return team ? answer(0, JSON.stringify(team.now)) : answer(2, '')
     if (e.argv[1] === 'update') return answer(0, e.argv[2] ? NEWER.version : 'Updated.')
+    if (e.argv[1] === 'fit') return answer(0, e.argv[2] === 'list' ? JSON.stringify(JOINED.list) : '')
     if (e.argv[1] === 'recall') return answer(0, JSON.stringify(fits))
     if (e.argv.includes('--json') && e.argv[1] === 'memory') return answer(0, JSON.stringify({ memory: OWN, connected: false }))
     if (['remember', 'note', 'agree', 'memory'].includes(e.argv[1])) return answer(0, 'Agreed.\n')
@@ -105,7 +108,7 @@ test('all branches are checked by one program', async ($, on) => {
   const ran = machine(on, TWO, ['origin/arjun'])
   const answer = await doom($)
   expect(answer.text).toContain('you both change `signIn`')
-  expect(answer.text).toContain('No clash with origin/priya.')
+  expect(answer.text).toContain('Fits with origin/priya.')
   expect(ran.filter(argv => argv[0]?.endsWith('/doom') && argv[1] !== 'sync').length).toBe(1)
 })
 
@@ -135,8 +138,8 @@ test('the row shows a clash, and stays away without one', async ($, on) => {
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     await doom($)
     const ui = await $.ui.mount({ ...BAND, surface } as any)
-    const row = await ui.find({ type: 'Text', text: /1 clash with/ })
-    expect(row?.text).toBe('doom: 1 clash with origin/arjun')
+    const row = await ui.find({ type: 'Text', text: /need fitting/ })
+    expect(row?.text).toBe('doom: your work and origin/arjun need fitting together, in 1 file')
     await ui.unmount()
   }
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as any)
@@ -244,7 +247,7 @@ test('picking someone shows their side', async ($, on) => {
   await doom($)
   const ui = await $.ui.mount({ ...PANEL, surface: 'terminal' } as any)
   await ui.press({ key: 'pick:origin/priya' } as any)
-  expect(await ui.find({ type: 'Text', text: /Nothing here clashes/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /This fits with your work/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /you both change/ })).toBe(undefined)
   await ui.unmount()
 })
@@ -261,7 +264,7 @@ test('the map shows who else is in the same file', async ($, on) => {
 
 test('/doom prints nothing extra once the panel is up', async ($, on) => {
   machine(on, TWO, ['origin/arjun'], PANEL_OPENS)
-  expect((await doom($)).text).toBe('1 clash. The doom panel has the details.')
+  expect((await doom($)).text).toBe('Your work and origin/arjun need fitting together, in 1 file. The doom panel has the details.')
 })
 
 const MANY = [
@@ -391,7 +394,7 @@ test('a decision for people is explained, not settled', async ($, on) => {
   await settled(() => asked.length > 0)
   expect(asked[0]).toContain("don't settle it")
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as any)
-  expect(await ui.find({ type: 'Text', text: /1 clash with/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /need fitting together/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -839,4 +842,123 @@ test('a command shows what it is for, with the command underneath', () => {
   expect(step('WebSearch', { query: 'rust ipc' })).toBe('Searched the web for rust ipc')
   expect(step('mcp__claude-in-chrome__browser_batch', {})).toBe('Used claude in chrome: browser batch')
   expect(told('Read', { file_path: '/shop/cart.py' })).toBe('Read cart.py')
+})
+
+const FIT = {
+  id: 'f1',
+  root: '/code/shop',
+  with: 'main',
+  who: 'main',
+  lead: true,
+  title: 'Coupons',
+  files: { 'cart.py': 2 },
+  stage: 'ready',
+  step: 'testing',
+  said: 'Tax and coupons work together.',
+  tests: { passed: true, count: 4, before: null },
+  question: null,
+  mine: null,
+  theirs: null,
+  error: null,
+}
+const fitted = (ran: string[][]) => ran.filter(argv => argv[1] === 'fit').map(argv => argv.slice(2))
+const band = async ($: any) => $.ui.mount({ ...BAND, surface: 'terminal' } as any)
+const quietTeam = (more: object = {}) => {
+  const now = TEAM('fit', 'clash')
+  return { now: { ...now, people: now.people.map(one => ({ ...one, at: NOW - 100 })), todo: [{ id: 'fit:new:ab:m1', kind: 'fit', who: 'Arjun', text: '' }], ...more } }
+}
+
+test('work that no longer fits main is fitted with one press', async ($, on) => {
+  const ran = machine(on, [`${NOW}\torigin/main\t\tKrish`], ['origin/main'])
+  on('session.cwd', () => ({ value: '/code/shop' }))
+  await doom($)
+  const ui = await band($)
+  expect(await ui.find({ type: 'Text', text: /no longer fits main, in 1 file/ })).toBeTruthy()
+  await ui.press({ key: 'fit' } as any)
+  expect(fitted(ran)).toContainEqual(['start'])
+  await ui.unmount()
+})
+
+test('a result is used or dropped only by a press', async ($, on) => {
+  const ran = machine(on, [], [])
+  on('session.cwd', () => ({ value: '/code/shop/src' }))
+  JOINED.list = [{ ...FIT, root: '/code/other', said: 'not here' }, FIT]
+  await doom($, 'fit')
+  const ui = await band($)
+  expect(await ui.find({ type: 'Text', text: /fit together\. 4 tests passed\./ })).toBeTruthy()
+  expect(fitted(ran).some(([word]) => word === 'use')).toBe(false)
+  await ui.press({ key: 'use' } as any)
+  expect(fitted(ran)).toContainEqual(['use', 'f1'])
+  await ui.unmount()
+  JOINED.list = []
+})
+
+test('a result says so when its tests fail or there are none', async ($, on) => {
+  machine(on, [], [])
+  on('session.cwd', () => ({ value: '/code/shop' }))
+  for (const [tests, said] of [
+    [{ passed: false, count: null, before: true }, /A test still fails/],
+    [{ passed: false, count: null, before: false }, /already failed before/],
+    [null, /nothing was tested/],
+  ] as const) {
+    JOINED.list = [{ ...FIT, tests }]
+    await doom($, 'fit')
+    const ui = await band($)
+    expect(await ui.find({ type: 'Text', text: said })).toBeTruthy()
+    await ui.unmount()
+  }
+  JOINED.list = []
+})
+
+test('a question shows its outcomes as buttons', async ($, on) => {
+  const ran = machine(on, [], [])
+  on('session.cwd', () => ({ value: '/code/shop' }))
+  JOINED.list = [{ ...FIT, stage: 'question', question: { text: 'What does the customer pay?', options: ['$12. You wanted it', '$10.50. Maya wanted it'] } }]
+  await doom($, 'fit')
+  const ui = await band($)
+  expect((await ui.find({ key: 'choose:1' } as any))?.props?.label).toBe('$10.50')
+  await ui.press({ key: 'choose:1' } as any)
+  expect(fitted(ran)).toContainEqual(['choose', 'f1', '1'])
+  await ui.unmount()
+  JOINED.list = []
+})
+
+test('agents settle things by themselves only after one yes', async ($, on) => {
+  const asked: string[] = []
+  const team = quietTeam({ may_try: false })
+  const ran = machine(on, [], [], asked, team)
+  await start($)
+  await settled(() => fitted(ran).length > 0)
+  const went = () => fitted(ran).filter(([word]) => word === 'go')
+  expect(went()).toEqual([])
+  const ui = await band($)
+  await ui.press({ key: 'allow' } as any)
+  expect(fitted(ran)).toContainEqual(['allow'])
+  ;(team.now as any).may_try = true
+  await start($)
+  await start($)
+  await settled(() => went().length > 0)
+  expect(went()).toEqual([['go', '--', 'fit:new:ab:m1']])
+  // It runs outside this conversation, which hears nothing of it.
+  expect(asked).toEqual([])
+  await ui.unmount()
+})
+
+test('a teammate whose work still changes is left alone', async ($, on) => {
+  const now = quietTeam({ may_try: true }).now
+  const ran = machine(on, [], [], [], { now: { ...now, people: now.people.map(one => ({ ...one, at: NOW - 5 })) } })
+  await start($)
+  await settled(() => fitted(ran).length > 0)
+  await new Promise(done => setTimeout(done, 40))
+  expect(fitted(ran).some(([word]) => word === 'go')).toBe(false)
+})
+
+test('the session that joins work is left alone', async ($, on) => {
+  const ran = machine(on, TWO, ['origin/arjun'], [], quietTeam({ may_try: true }))
+  on('env.get', (_: any, e: any) => ({ value: e.name === 'DOOM_FIT' ? '1' : '/home/maya' }))
+  await start($)
+  await $.prompt.submit({ text: 'join these' } as any)
+  await $.tool.call({ tool: 'Edit', file_path: '/x/a.ts', old_string: 'a', new_string: 'b' } as any)
+  await new Promise(done => setTimeout(done, 40))
+  expect(ran.filter(argv => argv[0]?.endsWith('/doom'))).toEqual([])
 })

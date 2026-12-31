@@ -46,7 +46,7 @@ pub fn check() -> Result<String, Error> {
     }
     let mut list = vec![];
     if !found.is_empty() {
-        let mine = Snapshot::new(work.head.clone(), repo.tree(&work, |_| true)?, None);
+        let mine = Snapshot::new(repo.base(&work)?, repo.tree(&work, |_| true)?, None);
         let theirs: Vec<Snapshot> = found
             .iter()
             .map(|one| {

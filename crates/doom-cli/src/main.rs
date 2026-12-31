@@ -6,6 +6,7 @@ mod compare;
 mod direct;
 mod doctor;
 mod doing;
+mod fit;
 mod git;
 mod launch;
 mod own;
@@ -227,6 +228,14 @@ enum Task {
         #[arg(long)]
         remove: bool,
     },
+    /// Join your work with main, or with a teammate's, in a separate copy.
+    ///
+    /// Claude joins the two, doominator runs your tests, and your files change
+    /// only when you use the result.
+    Fit {
+        #[command(subcommand)]
+        what: FitTask,
+    },
     /// Run a command, such as your tests, on your work merged with a teammate's.
     Try {
         /// Whose work: a name from `doom sync`.
@@ -234,6 +243,61 @@ enum Task {
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum FitTask {
+    /// Start. With main unless you name a teammate.
+    Start {
+        #[arg(long)]
+        with: Option<String>,
+        /// Have your other computer join its work with main, by its name.
+        #[arg(long, conflicts_with = "with")]
+        at: Option<String>,
+        /// Take that back.
+        #[arg(long, conflicts_with_all = ["with", "at"])]
+        not_there: bool,
+        /// Stay until it is finished.
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Everything started here, for programs.
+    List,
+    /// Bring a result into your files. They are kept first.
+    Use { id: String },
+    /// Put your files back as they were.
+    Undo { id: String },
+    /// Drop a result.
+    Discard { id: String },
+    /// Stop one that is running.
+    Stop { id: String },
+    /// Answer a question, counting from 0.
+    Choose {
+        id: String,
+        option: usize,
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Let your agents settle things with teammates' agents by themselves.
+    ///
+    /// They do it in a separate copy, and run this project's tests there with
+    /// your teammates' code. Your files change only when you use a result.
+    Allow {
+        /// Not any more.
+        #[arg(long)]
+        no: bool,
+    },
+    /// Show or set the command that tests this project.
+    Tests { command: Option<String> },
+    /// Do what `doom sync` said is next. Used by the plugin.
+    #[command(hide = true)]
+    Go {
+        todo: String,
+        #[arg(long)]
+        wait: bool,
+    },
+    #[command(hide = true)]
+    Run { id: String },
 }
 
 fn main() -> ExitCode {
@@ -336,6 +400,23 @@ fn run(task: Task) -> Result<ExitCode, Error> {
         Task::Seen { id } => done(team::seen(&id)?),
         Task::Ui { no_open } => ui::serve(no_open),
         Task::Setup { remove } => done(launch::setup(ui::plugin().as_deref(), remove)?),
+        Task::Fit { what } => done(match what {
+            FitTask::Start { at: Some(at), .. } => team::ask_there(&at)?,
+            FitTask::Start {
+                not_there: true, ..
+            } => team::ask_no_more()?,
+            FitTask::Start { with, wait, .. } => fit::start(with.as_deref(), wait)?,
+            FitTask::List => fit::list()?,
+            FitTask::Use { id } => fit::use_it(&id)?,
+            FitTask::Undo { id } => fit::undo(&id)?,
+            FitTask::Discard { id } => fit::discard(&id)?,
+            FitTask::Stop { id } => fit::stop(&id)?,
+            FitTask::Choose { id, option, wait } => fit::choose(&id, option, wait)?,
+            FitTask::Allow { no } => fit::allow(!no)?,
+            FitTask::Tests { command } => fit::tests(command.as_deref())?,
+            FitTask::Go { todo, wait } => fit::go(&todo, wait)?,
+            FitTask::Run { id } => fit::run(&id)?,
+        }),
         Task::Try { with, command } => team::attempt(&with, &command),
     }
 }
@@ -360,7 +441,7 @@ fn compare(theirs: &str, mine: Option<&str>) -> Result<Report, Error> {
         None => {
             let work = repo.work()?;
             let tree = repo.tree(&work, |_| true)?;
-            Snapshot::new(work.head, tree, None)
+            Snapshot::new(repo.base(&work)?, tree, None)
         }
     };
     let (found, conflicts) = Comparison::new(&repo).find(&my_work, &their_work)?;
