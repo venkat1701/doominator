@@ -275,7 +275,7 @@ const MANY = [
 ]
 
 test('many clashes fold by file, and open with the keyboard', async ($, on) => {
-  machine(on, [`${NOW}\torigin/main\t\tKrish`], ['origin/main'], [], undefined, undefined, true, MANY)
+  machine(on, [`${NOW}\torigin/main\t\tMaya`], ['origin/main'], [], undefined, undefined, true, MANY)
   await doom($)
   const ui = await $.ui.mount({ ...PANEL, surface: 'terminal' } as any)
   const buttons = await ui.findAll({ type: 'Button' } as any)
@@ -869,7 +869,7 @@ const quietTeam = (more: object = {}) => {
 }
 
 test('work that no longer fits main is fitted with one press', async ($, on) => {
-  const ran = machine(on, [`${NOW}\torigin/main\t\tKrish`], ['origin/main'])
+  const ran = machine(on, [`${NOW}\torigin/main\t\tMaya`], ['origin/main'])
   on('session.cwd', () => ({ value: '/code/shop' }))
   await doom($)
   const ui = await band($)
