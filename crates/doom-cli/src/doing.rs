@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 const MOST: usize = 120;
 /// Shorter than this is a reply such as "yes, go on", not a new task.
 const FEWEST_WORDS: usize = 4;
+/// Ways to start a reply. They don't count towards a task's length.
+const REPLIES: [&str; 20] = [
+    "yes", "yeah", "yep", "no", "ok", "okay", "sure", "cool", "great", "nice", "right", "thanks",
+    "please", "then", "and", "go ahead", "go on", "do it", "do that", "merge it",
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Doing {
@@ -31,10 +36,26 @@ impl Doing {
         };
         if looks_secret(typed) {
             (self.text, self.held) = (None, true);
-        } else if line.split_whitespace().count() >= FEWEST_WORDS {
+        } else if is_task(&line) {
             (self.text, self.held) = (Some(line), false);
         }
     }
+}
+
+fn is_task(line: &str) -> bool {
+    let line = line.to_lowercase();
+    let mut rest = line.as_str();
+    while let Some(after) = REPLIES.iter().find_map(|reply| {
+        rest.strip_prefix(reply)
+            .filter(|after| !after.starts_with(char::is_alphanumeric))
+    }) {
+        rest = after.trim_start_matches(|c: char| !c.is_alphanumeric());
+    }
+    // A pasted command is mostly an address and symbols.
+    rest.split_whitespace()
+        .filter(|word| !word.contains("://") && word.contains(char::is_alphabetic))
+        .count()
+        >= FEWEST_WORDS
 }
 
 pub fn first_line(typed: &str) -> Option<String> {
@@ -135,6 +156,32 @@ mod tests {
         doing.hear("Add rate limits to sign-in");
         doing.hear("yes, go on");
         assert_eq!(doing.shared(), Some("Add rate limits to sign-in"));
+    }
+
+    #[test]
+    fn a_long_yes_or_a_pasted_command_keeps_the_task() {
+        let mut doing = Doing::default();
+        doing.hear("Add rate limits to sign-in");
+        for reply in [
+            "Cool do it, yes add numbers",
+            "Go ahead, merge it then",
+            "irm https://example.com/releases/latest/install.ps1 | iex",
+        ] {
+            doing.hear(reply);
+            assert_eq!(
+                doing.shared(),
+                Some("Add rate limits to sign-in"),
+                "{reply}"
+            );
+        }
+        for task in [
+            "yes, update the architecture page and write the plan",
+            "Go through every page and list what is wrong",
+            "okay fix the login page on small phones",
+        ] {
+            doing.hear(task);
+            assert_eq!(doing.shared(), Some(task));
+        }
     }
 
     #[test]

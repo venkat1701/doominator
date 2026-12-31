@@ -1,6 +1,6 @@
 # doom for Claude Code
 
-Warns you, and Claude, when your work clashes with a teammate's branch. It
+Tells you, and Claude, when your work stops fitting with main or a teammate's branch. It
 compares named pieces of code, so it also catches changes that Git merges
 without complaint but that would break, such as a call to a function a
 teammate just removed. The comparison uses no AI and no tokens.
@@ -8,13 +8,14 @@ teammate just removed. The comparison uses no AI and no tokens.
 You don't need to run anything. It fetches teammates' branches when a session
 starts and every three minutes, then checks again after each edit and reply.
 
-- A row above the prompt appears only when something clashes. "Ask Claude"
-  gets it explained, with suggestions.
-- Claude gets one short note about each new set of clashes, right after the
+- A row above the prompt appears only when something doesn't fit. "Fit it
+  together" joins your work with main in a separate copy, and "Ask Claude" gets
+  it explained.
+- Claude gets one short note about each new problem, right after the
   edit that caused it, and is told to ask you how to handle it. That note does
   use a few tokens.
-- `/doom` checks now and opens a side panel: who clashes, the evidence for
-  whoever you pick, and a map of the files you share. `/doom their-branch`
+- `/doom` checks now and opens a side panel: whose work doesn't fit with
+  yours, the evidence for whoever you pick, and a map of the files you share. `/doom their-branch`
   checks one branch.
 
 Fetching uses your normal Git sign-in and never asks for a password. If it
@@ -37,12 +38,13 @@ One person types `/doom invite` in the project and sends the line it prints to t
 
 - Every 30 seconds, and when Claude finishes a turn, doominator shares your changed source files and gets everyone else's. Your computers connect to each other directly, or through a relay that can't read what passes. Nothing goes to your Git remote, and nothing needs to be committed or pushed.
 - When Claude opens a file a teammate is changing, it gets one line saying so, before it writes anything.
-- When two people's work clashes, their agents settle it: one adapts, or they agree which of them writes one version for both.
+- When two people's work doesn't fit together, one agent joins it in a separate copy, and the other checks that what its person asked for still works. Doominator runs the tests after each step. Both people then see the result and choose whether to use it. The first time, you are asked to allow this for the project.
 - When it needs a person, Claude explains it and asks you.
 
 | Command | What it does |
 |---|---|
 | `/doom` | Opens the panel |
+| `/doom fit` | Fits your work together with main, in a separate copy |
 | `/doom invite`, `/doom join LINK` | Starts a team, or asks to join one |
 | `/doom approve NAME`, `/doom remove NAME` | Lets someone in, or takes them out |
 | `/doom ask Arjun is sign_out still used?` | Asks Arjun's agent |
@@ -102,7 +104,7 @@ Run `doom ui`. A page opens in your browser with every Claude Code session that 
 
 **Memory** holds your own notes and the team's decisions. Anything waiting for your yes is blue.
 
-**Team** shows, for each project you joined, what everyone's agents are working on, which code they are changing, and whether it clashes with yours. You can edit or hide your own line there. It also counts the turns doominator started and the tokens they used.
+**Factory** shows, for each project you joined, everyone's work on its way to main: being made, being fitted together with other work, ready to merge, or in main. A blue card needs you. "Fit it together", "Use this" and "Undo" are there, and what two agents said to each other. You can also edit or hide what your team sees you working on. The turns and money that doominator used are at the bottom.
 
 The page is served to your computer alone and needs the secret in the address that `doom ui` prints. Don't share that address, because it lets someone on your computer direct your agents. The page uses no tokens.
 

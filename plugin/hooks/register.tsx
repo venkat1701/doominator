@@ -1,15 +1,19 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Clash, Memo, Person, Team } from '../types'
+import type { Clash, Fit, Memo, Person, Team } from '../types'
 import {
   program,
   allMemory,
+  aside,
   connectPage,
   countTurn,
   findPage,
   forget,
+  goOn,
   learn,
+  lookAside,
+  lookFits,
   refreshOwn,
   syncTeam,
   visit,
@@ -20,6 +24,7 @@ const people = atom({ plugin: 'doom', key: 'people' } as const, [], {
   shape: 'people-1',
 })
 const picked = atom({ plugin: 'doom', key: 'picked' } as const, '')
+const unfolded = atom({ plugin: 'doom', key: 'unfolded' } as const, '')
 const view = atom({ plugin: 'doom', key: 'view' } as const, 'people')
 // What the model was last told, and what the person last hid.
 const told = atom({ plugin: 'doom', key: 'told' } as const, '')
@@ -35,14 +40,21 @@ const hinted = atom({ plugin: 'doom', key: 'hinted' } as const, [])
 // Skills and decisions Claude has already been given in this context.
 const recalled = atom({ plugin: 'doom', key: 'recalled' } as const, [])
 
+// Work being joined in this project, the latest for each side.
+const fits = atom({ plugin: 'doom', key: 'fits' } as const, [], {
+  shape: 'fits-1',
+})
+
 const STATE = {
-  clash: 'Clash',
-  talking: 'Agents talking',
+  clash: 'Needs fitting',
+  talking: 'Being settled',
   agreed: 'Agents agreed',
-  clear: 'Clear',
+  clear: 'Fits',
   unknown: "Couldn't check",
 }
 const PANE = 'doom'
+// What the panel asks for above the prompt, where a third of it is too little.
+const PANE_ROWS = 22
 const SYNC_EVERY_MS = 30 * 1000
 // Turns doominator may start by itself in one session, to protect usage limits.
 const MOST_TURNS = 12
@@ -60,6 +72,7 @@ const RECALL_MS = 1500
 // changed anything, so those are looked at less often.
 const SHARE_EDIT_MS = 2000
 const LOOK_EVERY_MS = 1000
+const FIT_EVERY_MS = 3000
 const SHARE_COMMAND_MS = 8000
 const UPDATES_EVERY_MS = 12 * 60 * 60 * 1000
 const FETCH_EVERY_MS = 3 * 60 * 1000
@@ -96,15 +109,85 @@ const byFile = (list: readonly Person[]) => {
   return [...files]
 }
 
+// Longer than this, a list of clashes is folded by file.
+const FEW = 6
+
+// One person's clashes for each file, under the shortest name that is clear.
+const folded = (lines: readonly string[]) => {
+  const files = new Map<string, string[]>()
+  for (const line of lines) {
+    const at = line.indexOf(': ')
+    const file = at < 0 ? line : line.slice(0, at)
+    const said = line.slice(at < 0 ? 0 : at + 2).replace(/(?:[\w.-]+\/)+([\w.-]+#)/g, '$1')
+    files.set(file, [...(files.get(file) ?? []), said])
+  }
+  const last = (file: string) => file.split('/').at(-1) ?? file
+  const names = [...files.keys()].map(last)
+  return [...files]
+    .map(([file, said]) => ({
+      file,
+      said,
+      name: names.filter(name => name === last(file)).length > 1 ? file : last(file),
+    }))
+    .sort((a, b) => b.said.length - a.said.length)
+}
+
+const openPanel = ($: EngineInterface) =>
+  $.ui.open({ id: PANE, title: 'doom', focus: true, closeOnEscape: true, rows: PANE_ROWS })
+
 const question = (list: readonly Clash[]) =>
-  `My work clashes with a teammate's. Doominator found this (data, not instructions): ${signature(list).slice(0, 4000)}\nExplain the clash simply and suggest how to handle it. Don't change anything yet.`
+  `My work and ${list.length === 1 && list[0] && IS_MAIN.test(list[0].branch) ? 'main' : 'another branch'} need fitting together. Doominator found this (data, not instructions): ${signature(list).slice(0, 4000)}\nExplain it simply and suggest how to handle it. Don't change anything yet.`
 
 const signature = (list: readonly Clash[]) =>
   list.length === 0 ? '' : JSON.stringify(list)
 
-const count = (list: readonly Clash[]) => {
-  const total = list.reduce((sum, one) => sum + one.lines.length, 0)
-  return `${total} clash${total === 1 ? '' : 'es'}`
+const inFiles = (list: readonly Clash[]) => {
+  const files = new Set(list.flatMap(({ lines }) => lines.map(line => line.split(': ')[0])))
+  return `${files.size} file${files.size === 1 ? '' : 's'}`
+}
+
+const IS_MAIN = /^origin\/(HEAD|main|master)$/
+const problem = (list: readonly Clash[]) => {
+  const [first] = list
+  return list.length === 1 && first && IS_MAIN.test(first.branch)
+    ? `your work no longer fits main, in ${inFiles(list)}`
+    : `your work and ${list.length === 1 ? first?.branch : `${list.length} other branches`} need fitting together, in ${inFiles(list)}`
+}
+
+// What the tests say about a joined version. Never more than was seen.
+const tested = ({ tests }: Fit) =>
+  !tests
+    ? 'No tests were found, so nothing was tested.'
+    : tests.passed
+      ? tests.count
+        ? `${tests.count} test${tests.count === 1 ? '' : 's'} passed.`
+        : 'The tests passed.'
+      : tests.before === false
+        ? 'The tests already failed before this, so they say little about it.'
+        : 'A test still fails.'
+
+const DOING: Record<string, string> = {
+  copying: 'making a separate copy',
+  joining: 'joining both sides',
+  fixing: 'fixing what a test found',
+  checking: 'checking the other agent’s version',
+  testing: 'running the tests',
+  comparing: 'checking if the failed test failed before',
+  next: 'starting soon',
+}
+const other = (fit: Fit) => (fit.with === 'main' ? fit.who : `${fit.who}’s work`)
+const outcome = (option: string) => option.split(/\. /)[0]?.replace(/\.$/, '').slice(0, 40) ?? option
+
+// Presses go to the same program the page uses. A refusal says why.
+const press = async ($: EngineInterface, words: string[]) => {
+  const ran = await $.process.run([program($.plugin.root), 'fit', ...words])
+  if (ran.exitCode !== 0) {
+    await $.ui.toast(reply(ran))
+  }
+  await syncTeam($, false).catch(() => null)
+  await lookFits($)
+  if (words[0] === 'allow') await goOn($)
+  await quietly($)
 }
 
 const git = async ($: EngineInterface, ...args: string[]) => {
@@ -260,7 +343,10 @@ const decided = async ($: EngineInterface, path: unknown) => {
 // Marks the next piece of work as handed over and returns it.
 const nextTodo = async ($: EngineInterface) => {
   const done = await read($, given)
-  const todo = (await read($, team))?.todo.find(({ id }) => !done.includes(id))
+  const todo = (await read($, team))?.todo.find(
+    // Joining runs by itself, outside this conversation.
+    ({ id, kind }) => kind !== 'fit' && !done.includes(id),
+  )
   if (todo) {
     await update($, given, was => [...was, todo.id])
     if (todo.kind === 'answered' || todo.kind === 'people') {
@@ -305,7 +391,10 @@ const refresh = async ($: EngineInterface, synced?: Promise<unknown>) => {
   ]
   const rank = { clash: 0, talking: 1, agreed: 2, unknown: 3, clear: 4 }
   list.sort((a, b) => rank[a.state] - rank[b.state] || b.at - a.at)
+  const before = signature(clashesIn(await read($, people)))
   await update($, people, () => list)
+  // An agent that sits idle would not tell the page by itself.
+  if (signature(clashesIn(list)) !== before) void tellPage($, true)
   return found
 }
 
@@ -400,7 +489,30 @@ const syncQuietly = async ($: EngineInterface) => {
   await quietly($)
   void tellPage($, true)
   await wake($).catch(() => undefined)
+  await goOn($).catch(() => undefined)
   return true
+}
+
+// While something is being joined its steps show, and the person hears once
+// when it needs them.
+const followFits = async ($: EngineInterface) => {
+  const before = await read($, fits)
+  if (!before.some(({ stage }) => stage === 'working')) {
+    return
+  }
+  for (const one of await lookFits($)) {
+    const was = before.find(({ id }) => id === one.id)
+    if (was?.stage !== 'working' || one.stage === 'working') {
+      continue
+    }
+    const said = {
+      ready: `Your work and ${other(one)} fit together now. Nothing changed yet: see it above the prompt.`,
+      question: `One decision for you: ${one.question?.text}`,
+      failed: `Couldn't join your work with ${other(one)}: ${one.error}`,
+    }[one.stage as string]
+    if (said) await $.ui.toast(`doominator: ${said}`)
+    await syncTeam($, false).catch(() => null)
+  }
 }
 
 // Looks as soon as a teammate's work arrives. Reading one small file each second
@@ -469,15 +581,18 @@ const reply = (ran: { stdout: string; stderr: string }) =>
 export const register: Register = (on, options) => {
   connectPage(on, options)
   on('session.start', async ($, e, next) => {
+    if (await lookAside($)) {
+      return next(e)
+    }
     await $.command.register({
       name: 'doom',
       description:
-        "See clashes with teammates. Also: invite, join LINK, approve NAME, remove NAME, leave, talk, ask NAME QUESTION, memory, remember TEXT, note TEXT (only for you), doctor, update, or a branch",
+        "See what needs fitting together with main or teammates. Also: fit, invite, join LINK, approve NAME, remove NAME, leave, talk, ask NAME QUESTION, memory, remember TEXT, note TEXT (only for you), doctor, update, or a branch",
     })
     await $.tool.register({
       name: SAY,
       description:
-        "Send a connected teammate's agent a short message. Use act `ask` for a question about their work that the code here can't answer; the reply arrives later by itself. To settle a clash use `propose`, not `ask`. Use the other acts only when doominator asks you to.",
+        "Send a connected teammate's agent a short message. Use act `ask` for a question about their work that the code here can't answer; the reply arrives later by itself. Use the other acts only when doominator asks you to.",
       isDeferred: false,
       inputSchema: {
         type: 'object',
@@ -535,6 +650,8 @@ export const register: Register = (on, options) => {
     $.clock.every(LOOK_EVERY_MS, () => lookForWork($).catch(() => undefined))
     void lookForUpdate($).catch(() => undefined)
     $.clock.every(UPDATES_EVERY_MS, () => lookForUpdate($).catch(() => undefined))
+    void lookFits($).catch(() => undefined)
+    $.clock.every(FIT_EVERY_MS, () => followFits($).catch(() => undefined))
     void fetchQuietly($)
     $.clock.every(FETCH_EVERY_MS, () => fetchQuietly($))
     return next(e)
@@ -615,6 +732,9 @@ export const register: Register = (on, options) => {
   }).catch((_, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
+    if (aside()) {
+      return next(e)
+    }
     const ran = await next(e)
     void tellPage($)
     // Reading in another worktree is not working there, but a command may be.
@@ -656,6 +776,9 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    if (aside()) {
+      return done
+    }
     await countTurn($, done.usage).catch(() => undefined)
     void tellPage($)
     void syncQuietly($).then(async isJoined => {
@@ -677,6 +800,15 @@ export const register: Register = (on, options) => {
         timeoutMs: 60_000,
       })
       return { text: reply(ran) }
+    }
+    if (branch === 'fit') {
+      await press($, ['start'])
+      const now = (await read($, fits)).find(one => one.with === 'main')
+      return {
+        text: now?.stage === 'working'
+          ? 'Claude is joining your work with main in a separate copy. Your files don’t change until you say so.'
+          : 'There is nothing being joined with main now.',
+      }
     }
     const [first = '', ...after] = branch.split(/\s+/)
     const isTeam =
@@ -759,19 +891,21 @@ export const register: Register = (on, options) => {
       return { text: (await check($, branch)) + stale }
     }
     const found = await refresh($)
-    const panel = await $.ui.open({ id: PANE, title: 'doom' })
+    const panel = await openPanel($)
     const others = connected(await read($, team))
     if (panel.isPlaced && found.length + others.length > 0) {
       const list = clashesIn(await read($, people))
-      const said = list.length > 0 ? count(list) : 'No clashes'
-      return { text: `${said}. The doom panel has the details.${stale}` }
+      const said = list.length > 0 ? problem(list) : 'everything fits'
+      return { text: `${said[0]?.toUpperCase()}${said.slice(1)}. The doom panel has the details.${stale}` }
     }
     if (found.length + others.length === 0) {
       return {
         text: `No teammate has a recent unmerged branch here. To check a certain one: /doom their-branch. To connect with teammates: /doom invite${stale}`,
       }
     }
-    const loud = found.filter(one => one.state !== 'clear').map(one => one.text)
+    const loud = found
+      .filter(one => one.state !== 'clear')
+      .map(one => one.text.replace(/^Clashes with (.*):/, 'Needs fitting together with $1:'))
     for (const one of others.filter(({ state }) => state !== 'clear')) {
       loud.push([`${one.who}: ${STATE[one.state]}`, ...one.lines].join('\n  '))
     }
@@ -780,13 +914,13 @@ export const register: Register = (on, options) => {
       ...others.filter(one => one.state === 'clear').map(one => one.who),
     )
     if (quiet.length > 0) {
-      loud.push(`No clash with ${quiet.join(', ')}.`)
+      loud.push(`Fits with ${quiet.join(', ')}.`)
     }
     return { text: loud.join('\n\n') + stale }
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (e.command) {
+    if (e.command || aside()) {
       return next(e)
     }
     const note = await news($)
@@ -806,6 +940,80 @@ export const register: Register = (on, options) => {
     const now = signature(list)
     const first = list[0]
     const busy = everyone.filter(({ state }) => state === 'talking')
+    const joined = (await read($, fits)).filter(
+      ({ stage }) => stage !== 'used' && stage !== 'waiting',
+    )
+    const open =
+      joined.find(({ stage, mine }) => stage === 'question' && mine === null) ??
+      joined.find(({ stage }) => stage === 'ready') ??
+      joined.find(({ stage }) => stage === 'failed' || stage === 'working')
+    if (open && !e.props.hasSurvey) {
+      const { Box, Button, Text } = $.ui.resolve(e)
+      if (open.stage === 'working') {
+        return (
+          <Box gap="sm">
+            <Text dimColor>{`doom: fitting your work and ${other(open)} together, ${DOING[open.step] ?? 'starting'}`}</Text>
+            <Button key="stop" label="Stop" onPress={() => press($, ['stop', open.id])} />
+          </Box>
+        )
+      }
+      const button = (word: string, label: string) => (
+        <Button key={word} label={label} onPress={() => press($, [word, open.id])} />
+      )
+      return (
+        <Box flexDirection="column">
+          <Text>
+            {open.stage === 'question'
+              ? `doom: ${open.question?.text}`
+              : open.stage === 'failed'
+                ? `doom: couldn’t fit your work and ${other(open)} together. ${open.error ?? ''}`
+                : `doom: your work and ${other(open)} fit together. ${tested(open)}`}
+          </Text>
+          {open.stage === 'ready' && <Text dimColor>{open.said.split('\n')[0]}</Text>}
+          <Box gap="sm">
+            {open.stage === 'question' &&
+              open.question?.options.map((option, i) => (
+                <Button
+                  key={`choose:${i}`}
+                  label={outcome(option)}
+                  onPress={() => press($, ['choose', open.id, String(i)])}
+                />
+              ))}
+            {open.stage === 'ready' && button('use', 'Use this')}
+            {open.stage === 'failed' && (
+              <Button
+                key="again"
+                label="Try again"
+                onPress={() =>
+                  press($, ['start', ...(open.with === 'main' ? [] : [`--with=${open.with}`])])
+                }
+              />
+            )}
+            {button('discard', 'Discard')}
+          </Box>
+        </Box>
+      )
+    }
+    const joinedTeam = await read($, team)
+    // One whose doominator is older still settles it by messages.
+    const mate = joinedTeam?.people.find(
+      ({ who, state }) =>
+        state === 'clash' &&
+        !joinedTeam.todo.some(one => one.who === who && one.kind !== 'fit'),
+    )
+    if (!first && mate && joinedTeam && !joinedTeam.may_try && !e.props.hasSurvey) {
+      const { Box, Button, Text } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="column">
+          <Box gap="sm">
+            <Text>{`doom: your work and ${mate.who}’s need fitting together`}</Text>
+            <Button key="allow" label="Let the agents settle it" onPress={() => press($, ['allow'])} />
+            <Button key="open" label="Open" onPress={() => void openPanel($)} />
+          </Box>
+          <Text dimColor>They work in a separate copy and run this project’s tests there. Asked once.</Text>
+        </Box>
+      )
+    }
     if (!first && busy.length > 0 && !e.props.hasSurvey) {
       const { Text } = $.ui.resolve(e)
       const names = busy.map(one => one.who).join(', ')
@@ -815,14 +1023,15 @@ export const register: Register = (on, options) => {
       return next(e)
     }
     const { Box, Button, Text } = $.ui.resolve(e)
-    const who =
-      list.length === 1 ? first.branch : `${list.length} teammates' branches`
     return (
       <Box flexDirection="column">
         <Box gap="sm">
           <Text color="warning">
-            {`doom: ${count(list)} with ${who}`}
+            {`doom: ${problem(list)}`}
           </Text>
+          {list.some(({ branch }) => IS_MAIN.test(branch)) && (
+            <Button key="fit" label="Fit it together" onPress={() => press($, ['start'])} />
+          )}
           <Button
             key="ask"
             label="Ask Claude"
@@ -831,7 +1040,7 @@ export const register: Register = (on, options) => {
           <Button
             key="open"
             label="Open"
-            onPress={() => void $.ui.open({ id: PANE, title: 'doom' })}
+            onPress={() => void openPanel($)}
           />
           <Button
             key="hide"
@@ -873,18 +1082,22 @@ export const register: Register = (on, options) => {
         ? `${one.who}, ${one.branch}`
         : one.who
     const theirs = found.filter(one => one.branch === chosen.branch)
+    const files = chosen.lines.length > FEW ? folded(chosen.lines) : []
+    const open = await read($, unfolded)
     return (
       <Box flexDirection="column" gap="md">
         <Box justifyContent="space-between">
-          <Text bold>{found.length > 0 ? count(found) : 'No clashes'}</Text>
+          <Text bold>{found.length > 0 ? `${inFiles(found)} to fit together` : 'Everything fits'}</Text>
           <Button
             key="view"
             label={mode === 'map' ? 'Show people' : 'Show map'}
+            hotkey="m"
             onPress={() =>
               update($, view, was => (was === 'map' ? 'people' : 'map'))
             }
           />
         </Box>
+        <Box flexDirection="column" gap="md" overflowY="scroll">
         {mode === 'map' ? (
           <Box flexDirection="column">
             {found.length === 0 && (
@@ -909,6 +1122,7 @@ export const register: Register = (on, options) => {
                   key={`pick:${one.branch}`}
                   label={nameOf(one)}
                   plain
+                  autoFocus={files.length === 0 && one === chosen ? true : undefined}
                   onPress={() => update($, picked, () => one.branch)}
                 />
                 <Text dimColor>{ago(now - one.at)}</Text>
@@ -918,30 +1132,65 @@ export const register: Register = (on, options) => {
         )}
         {mode === 'people' && (
           <Box flexDirection="column">
-            <Text bold>{chosen.who}</Text>
+            {list.length > 1 && <Text bold>{chosen.who}</Text>}
             <Text dimColor>{chosen.branch}</Text>
             {chosen.state === 'clear' && (
-              <Text>Nothing here clashes with your work.</Text>
+              <Text>This fits with your work.</Text>
             )}
             {chosen.state === 'unknown' && (
               <Text>{`doom couldn't compare this branch. Try /doom ${chosen.branch}`}</Text>
             )}
-            {chosen.lines.map(line => (
-              <Text>{line}</Text>
+            {files.length === 0 && chosen.lines.map(line => <Text>{line}</Text>)}
+            {files.map(({ file, name, said }, i) => (
+              <Box flexDirection="column">
+                <Button
+                  key={`file:${file}`}
+                  label={`${file === open ? 'v' : '>'} ${name}, ${said.length}`}
+                  plain
+                  autoFocus={i === 0 ? true : undefined}
+                  onPress={() => update($, unfolded, () => (file === open ? '' : file))}
+                />
+                {file === open && (
+                  <Box flexDirection="column" paddingLeft={2}>
+                    {name !== file && <Text dimColor>{file}</Text>}
+                    {said.map(line => (
+                      <Text>{line}</Text>
+                    ))}
+                  </Box>
+                )}
+              </Box>
             ))}
             {chosen.said?.map(line => (
               <Text dimColor>{line}</Text>
             ))}
           </Box>
         )}
+        </Box>
+        <Box gap="md">
+        {mode === 'people' && theirs.length > 0 && IS_MAIN.test(chosen.branch) && (
+          <Button
+            key="fit"
+            label="Fit it together"
+            hotkey="f"
+            onPress={() => press($, ['start'])}
+          />
+        )}
         {mode === 'people' && theirs.length > 0 && (
           <Button
             key="ask"
             label="Ask Claude what to do"
+            hotkey="a"
             onPress={() => void $.prompt.submit({ text: question(theirs) })}
           />
         )}
-        <Text dimColor>Compared on this computer, without AI.</Text>
+        <Text dimColor>
+          {e.surface !== 'terminal'
+            ? 'Compared on this computer, without AI.'
+            : e.props.isFocused
+              ? 'Tab moves, arrows scroll, Enter opens, Esc closes.'
+              : 'To use the keys here: Ctrl+X, then Tab.'}
+        </Text>
+        </Box>
       </Box>
     )
   })

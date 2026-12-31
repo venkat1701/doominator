@@ -2,6 +2,7 @@
 
 use crate::folder::{Folder, clean};
 use crate::{Res, Status};
+use std::ffi::OsStr;
 use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -41,16 +42,19 @@ impl Folder {
             return Ok(());
         }
         let _ = std::fs::remove_file(self.path().join("status"));
-        spawn(&std::env::current_exe()?, self.path())
+        alone(
+            &std::env::current_exe()?,
+            &[OsStr::new("link"), self.path().as_os_str()],
+        )
     }
 }
 
+/// Start a program that goes on by itself.
 #[cfg(unix)]
-fn spawn(program: &Path, dir: &Path) -> Res<()> {
+pub fn alone(program: &Path, args: &[&OsStr]) -> Res<()> {
     use std::os::unix::process::CommandExt;
     clean(program)
-        .arg("link")
-        .arg(dir)
+        .args(args)
         // Closing the terminal must not end it.
         .process_group(0)
         .stdin(Stdio::null())
@@ -60,17 +64,23 @@ fn spawn(program: &Path, dir: &Path) -> Res<()> {
     Ok(())
 }
 
-/// A program started the usual way would hold on to the pipes Claude Code
+/// Start a program that goes on by itself.
+///
+/// One started the usual way would hold on to the pipes Claude Code
 /// reads from this one, and Claude Code would wait for it to end.
 #[cfg(windows)]
-fn spawn(program: &Path, dir: &Path) -> Res<()> {
+pub fn alone(program: &Path, args: &[&OsStr]) -> Res<()> {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
-    let quoted = |path: &Path| path.display().to_string().replace('\'', "''");
+    let quoted = |text: &OsStr| text.to_string_lossy().replace('\'', "''");
+    let args: Vec<String> = args
+        .iter()
+        .map(|arg| format!("'\"{}\"'", quoted(arg)))
+        .collect();
     let script = format!(
-        "Start-Process -WindowStyle Hidden -FilePath '{}' -ArgumentList 'link', '\"{}\"'",
-        quoted(program),
-        quoted(dir)
+        "Start-Process -WindowStyle Hidden -FilePath '{}' -ArgumentList {}",
+        quoted(program.as_os_str()),
+        args.join(", ")
     );
     let ended = clean("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])

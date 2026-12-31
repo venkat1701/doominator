@@ -61,6 +61,34 @@ fn uncommitted_work_is_compared_with_a_branch() {
     assert_eq!(text, expected, "a named clash explains the git conflict");
 }
 
+/// Files checked out by Git for Windows, read by a Git that does not convert.
+#[test]
+fn windows_line_endings_are_not_an_edit() {
+    let dir = repo("check(user)", "check(user, 1)");
+    let path = dir.path().join("auth.py");
+    let windows = AUTH.replace('\n', "\r\n");
+    std::fs::write(&path, &windows).unwrap();
+    let (code, text) = doom(dir.path(), &["clash", "theirs"]);
+    assert_eq!(code, Some(0), "{text}");
+    // A real edit in such a file still counts, and is told apart by its name.
+    std::fs::write(&path, windows.replace("check(user)", "check(user, 2)")).unwrap();
+    let (code, text) = doom(dir.path(), &["clash", "theirs"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("you both change `sign_in`"), "{text}");
+}
+
+/// Whoever merged last into the main branch is not who the clash is with.
+#[test]
+fn the_main_branch_is_not_called_by_a_persons_name() {
+    let dir = repo("check(user)", "check(user, 1)");
+    let path = dir.path();
+    git(path, &["update-ref", "refs/remotes/origin/main", "theirs"]);
+    git(path, &["switch", "-qc", "feature"]);
+    let (_, text) = doom(path, &["branches"]);
+    let found: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(found[0]["who"], "The main branch");
+}
+
 #[test]
 fn a_clean_merge_that_would_break_is_caught() {
     let dir = repo("def renew(user):", "def renew(user, device):");

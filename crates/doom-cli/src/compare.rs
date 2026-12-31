@@ -1,7 +1,7 @@
 //! Compares one person's work with many others', doing shared work once.
 
 use crate::git::{Edit, Error, Repo};
-use doom_map::{Change, Clash, changes, clashes};
+use doom_map::{Change, Clash, Effect, changes, clashes};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -105,6 +105,45 @@ impl<'a> Comparison<'a> {
             let (one, two) = (mine.commit(self.repo)?, theirs.commit(self.repo)?);
             self.repo.conflicts(one, two)?
         };
+        Ok((found, conflicts))
+    }
+
+    /// Like `find`, but only what is between these two. Someone who has all of
+    /// main carries its changes too, and those are main's to clash with.
+    pub fn between(
+        &self,
+        first: &Snapshot,
+        second: &Snapshot,
+        main: Option<&str>,
+    ) -> Result<(Vec<Clash>, Vec<String>), Error> {
+        let (mut found, mut conflicts) = self.find(first, second)?;
+        let own = |side| main.and_then(|main| self.since(main, side).ok());
+        if let (Some(one), Some(two)) = (own(first), own(second)) {
+            found.retain(|clash| {
+                let made = |side: &Side| {
+                    let is_it = |c: &Change| c.path == clash.path && c.name == clash.name;
+                    side.changes.iter().any(is_it)
+                };
+                let uses = |side: &Side| {
+                    let is_it = |c: &Change| {
+                        clash.used_by.iter().any(|by| {
+                            by.strip_prefix(c.path.as_str()).is_some_and(|rest| {
+                                rest.is_empty() || rest.strip_prefix('#') == Some(c.name.as_str())
+                            })
+                        })
+                    };
+                    side.changes.iter().any(is_it)
+                };
+                match (&clash.effect, clash.by_first) {
+                    (Effect::BothChange | Effect::BothAdd | Effect::RemovedVersusChanged, _) => {
+                        made(&one) && made(&two)
+                    }
+                    (_, true) => made(&one) && uses(&two),
+                    (_, false) => made(&two) && uses(&one),
+                }
+            });
+            conflicts.retain(|file| one.files.contains_key(file) && two.files.contains_key(file));
+        }
         Ok((found, conflicts))
     }
 

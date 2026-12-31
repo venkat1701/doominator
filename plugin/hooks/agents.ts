@@ -3,10 +3,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 
-import type { Memo, Spent, Team } from '../types'
+import type { Fit, Memo, Person, Spent, Team } from '../types'
 
 const team = atom({ plugin: 'doom', key: 'team' } as const, null, {
   shape: 'team-4',
+})
+
+const people = atom({ plugin: 'doom', key: 'people' } as const, [] as Person[], {
+  shape: 'people-1',
 })
 
 const own = atom({ plugin: 'doom', key: 'own' } as const, [] as Memo[], {
@@ -19,7 +23,15 @@ const spent = atom(
   { shape: 'spent-1' },
 )
 
+const fits = atom({ plugin: 'doom', key: 'fits' } as const, [] as Fit[], {
+  shape: 'fits-1',
+})
+
 const LOOK_EVERY_MS = 3000
+// A teammate's agent is left alone while its work still changes.
+const QUIET_SECONDS = 60
+// Joinings one session may start by itself, to protect usage limits.
+const MOST_FITS = 6
 const MOST_ITEMS = 80
 const MOST_TEXT = 12_000
 
@@ -43,6 +55,64 @@ export const program = (root: string) =>
 export const door = (saved: string) => {
   const [url = '', secret = ''] = saved.trim().split('/#')
   return { url, secret }
+}
+
+// Claude joins work in a session of its own, which doominator runs. That one
+// is nobody's agent, so everything here stays out of it.
+let isAside = false
+export const aside = () => isAside
+export async function lookAside($: EngineInterface) {
+  isAside = (await $.env.get('DOOM_FIT').catch(() => undefined)) === '1'
+  return isAside
+}
+
+const lies = (path: string, root: string) =>
+  path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`)
+
+// What is being joined in this project. The program does the work by itself.
+export async function lookFits($: EngineInterface) {
+  const ran = await $.process.run([program($.plugin.root), 'fit', 'list'])
+  if (ran.exitCode !== 0) {
+    return []
+  }
+  const all = JSON.parse(ran.stdout) as Fit[]
+  const at = (await read($, team))?.root ?? (await $.session.cwd())
+  const latest = new Map<string, Fit>()
+  for (const one of all.filter(({ root }) => lies(at, root))) {
+    if (!latest.has(one.with)) latest.set(one.with, one)
+  }
+  const here = [...latest.values()]
+  await update($, fits, () => here)
+  return here
+}
+
+// Starts the next step between two agents, or a joining this person asked for
+// from their other computer. Nothing here uses this conversation.
+const begun = new Set<string>()
+export async function goOn($: EngineInterface) {
+  const now = await read($, team)
+  for (const { id, who } of now?.todo.filter(({ kind }) => kind === 'fit') ?? []) {
+    const isAsked = id.startsWith('fit:please:')
+    const isNew = id.startsWith('fit:new:')
+    const at = now?.people.find(one => one.who === who)?.at ?? 0
+    const isCalm = (await $.clock.now()) / 1000 - at >= QUIET_SECONDS
+    if (
+      begun.has(id) ||
+      begun.size >= MOST_FITS ||
+      (!isAsked && !now?.may_try) ||
+      ((isNew || isAsked) && status.status !== 'idle') ||
+      (isNew && !isCalm)
+    ) {
+      continue
+    }
+    begun.add(id)
+    const ran = await $.process.run([program($.plugin.root), 'fit', 'go', '--', id])
+    if (ran.exitCode !== 0) {
+      // In the middle of a merge, say. The next look tries again.
+      begun.delete(id)
+    }
+  }
+  await lookFits($)
 }
 
 async function post($: EngineInterface, path: string, body: object) {
@@ -173,7 +243,7 @@ export async function countTurn(
 // Teammates see the first line of a task. What doominator itself wrote, and
 // notices from Claude Code, are not tasks.
 async function noteTask($: EngineInterface, text: string) {
-  if (/^\s*[</]/.test(text) || /^My work clashes with/.test(text)) {
+  if (/^\s*[</]/.test(text) || /^My work (clashes|and .* need fitting)/.test(text)) {
     return
   }
   if (await read($, team)) {
@@ -197,7 +267,7 @@ export const step = (tool: string, input: Record<string, unknown>) => {
   switch (tool) {
     case 'Bash':
       // Where it ran says little here; what it ran is the point.
-      return `Ran ${firstLine(String(input.command ?? '').replace(/^cd [^&;\n]+&& */, ''))}`
+      return `Ran ${firstLine(String(input.command ?? '').replace(/^cd [^&;\n]+(&&|;) */, ''))}`
     case 'Read':
       return `Read ${nameOf(input.file_path)}`
     case 'Edit':
@@ -212,8 +282,19 @@ export const step = (tool: string, input: Record<string, unknown>) => {
       return `Searched for ${firstLine(input.pattern)}`
     case 'mcp__doom__say':
       return `Told ${firstLine(input.to)}'s agent: ${firstLine(input.text)}`
+    case 'Skill':
+      return `Loaded the ${firstLine(input.skill)} skill`
+    case 'Agent':
+    case 'Task':
+      return `Started a helper: ${firstLine(input.description)}`
+    case 'WebSearch':
+      return `Searched the web for ${firstLine(input.query)}`
+    case 'WebFetch':
+      return `Read ${firstLine(input.url)}`
+    case 'ToolSearch':
+      return 'Looked for a tool'
     default:
-      return `Used ${tool.replace(/^mcp__/, '').replaceAll('__', ' ')}`
+      return `Used ${tool.replace(/^mcp__/, '').replaceAll('__', ': ').replaceAll(/[-_]/g, ' ')}`
   }
 }
 
@@ -297,6 +378,13 @@ async function report($: EngineInterface) {
     items: items(await $.session.messages()),
     me: now?.me ?? null,
     people: now?.people ?? null,
+    // Clashes with branches of people who are not connected.
+    branches: (await read($, people))
+      .filter(one => one.state === 'clash' && !one.isConnected)
+      .map(({ branch, who, lines }) => ({ branch, who, lines: lines.slice(0, 100) })),
+    main: now?.main ?? null,
+    may_try: now?.may_try ?? false,
+    todo: now?.todo.filter(({ kind }) => kind === 'fit').map(({ id }) => id) ?? [],
     direct: now?.direct ?? null,
     root: now?.root ?? null,
     device: now?.device ?? null,
@@ -334,6 +422,26 @@ async function follow($: EngineInterface, order: any) {
     await syncTeam($, false)
     await tellPage($)
   }
+  if (order.kind === 'tell') {
+    // Goes to the person there, not only to their agent.
+    const ran = await $.process.run([
+      program($.plugin.root),
+      'say',
+      `--to=${order.to}`,
+      `--text=${order.text}`,
+      '--',
+      'people',
+    ])
+    if (ran.exitCode !== 0) {
+      void $.ui.toast(ran.stderr.trim())
+    }
+    await syncTeam($, false)
+    await tellPage($, true)
+  }
+  if (order.kind === 'sync') {
+    await syncTeam($, false)
+    await tellPage($, true)
+  }
   if (order.kind === 'refresh') {
     await refreshOwn($, true)
   }
@@ -361,7 +469,7 @@ async function follow($: EngineInterface, order: any) {
 
 // Stays connected while a page is running, and looks for one when it is not.
 async function link($: EngineInterface) {
-  if (isLinked || isEnded) {
+  if (isLinked || isEnded || isAside) {
     return
   }
   isLinked = true
