@@ -472,7 +472,7 @@ const filesIn = lines => { const by = new Map(); for (const l of lines) { const 
 const some = (n, one, more = one + 's') => `${n} ${n === 1 ? one : more}`
 // Only one of a project's sessions talks to the helper, so that one is asked.
 const shared = () => [...new Map(agents.filter(a => a.people).sort((x, y) => !!x.direct - !!y.direct || x.at - y.at).map(a => [rootOf(a), a])).values()]
-const floors = () => [...new Map([...agents.filter(a => !a.people && (a.branches?.length || joinings(a).size)), ...shared()].map(a => [rootOf(a), a])).values()]
+const floors = () => [...new Map([...agents.filter(a => !a.people && (a.status === 'busy' || a.branches?.length || joinings(a).size)), ...shared()].map(a => [rootOf(a), a])).values()]
 const crowd = () => { const n = new Set(shared().flatMap(a => a.people.map(p => p.who))).size; return n ? n === 1 ? '1 teammate' : `${n} teammates` : '' }
 const callers = () => shared().reduce((n, a) => n + (a.direct?.asking.length ?? 0), 0)
 // The same name as yours is most likely you, on another computer.
@@ -705,7 +705,7 @@ const drawList = () => {
     const held = document.activeElement?.dataset?.id
     $('nav').replaceChildren(
       el('div', { className: 'brand name' }, dots('doom', 32), 'doom', el('span', need ? { className: 'count need', textContent: `${need} need${need > 1 ? '' : 's'} you` } : { className: 'count', textContent: agents.some(a => kind(a) === 'busy') ? `${agents.filter(a => kind(a) === 'busy').length} working` : 'All quiet' })),
-      agents.length ? link('today', 'day', 'Today') : '', link('new', 'use', 'New agent'), floors().length ? link('team', 'team', 'Factory', calls() ? calls() === callers() ? `${callers()} to let in` : `${calls()} need${calls() > 1 ? '' : 's'} you` : crowd(), calls()) : '',
+      agents.length ? link('today', 'day', 'Today') : '', link('new', 'use', 'New agent'), agents.length ? link('team', 'team', 'Factory', calls() ? calls() === callers() ? `${callers()} to let in` : `${calls()} need${calls() > 1 ? '' : 's'} you` : crowd(), calls()) : '',
       link('memory', 'told', 'Memory', open ? `${open} to answer` : '', open),
       ...groups.flatMap(([k, name]) => {
         const some = inOrder().filter(a => kind(a) === k)
@@ -822,6 +822,7 @@ const drawToday = () => {
 const facets = a => [a.id, a.project, a.me, a.people, a.main, a.branches, a.doing, a.touching, a.links, a.direct, a.todo, a.may_try]
 const headline = all => {
   const own = all.filter(c => c.call), fitting = all.filter(c => c.part === 'fitting'), making = all.filter(c => c.part === 'making').length
+  if (!floors().length) return ['Nothing is on its way to main.', 'Work shows up here while an agent is busy, and always for projects you share with a team. To share one, type /doom invite in Claude Code there.']
   if (own.length > 1) return [`${own.length} things need you.`, 'They are the blue cards.']
   if (own.length) return [own[0].say, making ? `${some(making, 'agent')} working meanwhile.` : 'Nothing changes in your files before you say so.']
   if (fitting.length) return [fitting[0].say, 'Nothing needs you now.']
@@ -902,7 +903,7 @@ const draw = () => {
   const born = expected && agents.find(a => a.id.startsWith(expected))
   if (born) { expected = null; drawn.board = null; choose(born.id, false); if (view === 'new') view = '' }
   if (!agents.some(a => a.id === chosen)) choose((agents.find(a => kind(a) === 'ask') ?? agents[0])?.id ?? null, false)
-  if ((view === 'team' && !floors().length) || ((!view || view === 'today') && !agents.length)) view = agents.length ? '' : 'new'
+  if (view !== 'new' && view !== 'memory' && !agents.length) view = agents.length ? '' : 'new'
   app.classList.toggle('board', !!view); if (view) { $('#stop').hidden = $('#close').hidden = true; $('#mist').className = '' } drawList()
   view ? { today: drawToday, team: drawTeam, memory: drawMemory, new: drawNew }[view]() : drawAgent(agents.find(a => a.id === chosen)); paintAll()
 }
