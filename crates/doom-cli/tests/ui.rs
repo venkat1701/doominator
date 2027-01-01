@@ -154,6 +154,33 @@ fn the_day_is_still_there_when_the_page_opens_again() {
     assert_eq!(steps, [&json!({ "a": 1 })]);
 }
 
+/// The page works offline, and tells nobody else that it was opened.
+#[test]
+fn the_fonts_come_from_this_computer() {
+    let ui = ui();
+    let get = |path: &str, host: &str| {
+        let mut to = TcpStream::connect(&ui.host).unwrap();
+        write!(
+            to,
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut all = Vec::new();
+        to.read_to_end(&mut all).unwrap();
+        all
+    };
+    let page = String::from_utf8(get("/", &ui.host)).unwrap();
+    assert!(page.contains("font-src 'self'"));
+    assert!(!page.contains("fonts.g"));
+    for font in ["/doto.woff2", "/onest.woff2"] {
+        assert!(page.contains(&format!("url({font})")), "{font}");
+        let file = get(font, &ui.host);
+        assert!(file.starts_with(b"HTTP/1.1 200"), "{font}");
+        assert!(file.windows(4).any(|w| w == b"wOF2"), "{font}");
+        assert!(!get(font, "elsewhere.example").starts_with(b"HTTP/1.1 200"));
+    }
+}
+
 /// Its old address may belong to another program by now.
 #[test]
 fn another_program_at_its_old_address_does_not_stop_it() {
