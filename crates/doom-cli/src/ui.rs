@@ -19,6 +19,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const PAGE: &str = include_str!("ui.html");
+const FONTS: [(&str, &[u8]); 2] = [
+    ("/doto.woff2", include_bytes!("fonts/doto.woff2")),
+    ("/onest.woff2", include_bytes!("fonts/onest.woff2")),
+];
 const PORT: u16 = 4666;
 /// Under the 30 seconds after which browsers and proxies lose patience.
 const WAIT: Duration = Duration::from_secs(20);
@@ -173,6 +177,13 @@ pub fn serve(no_open: bool) -> Result<ExitCode, Error> {
             if request.url() == "/" && *request.method() == Method::Get && guard.is_local(&request)
             {
                 let _ = request.respond(page_response());
+            } else if let Some((_, font)) = FONTS.iter().find(|(path, _)| request.url() == *path)
+                && guard.is_local(&request)
+            {
+                let font = Response::from_data(*font)
+                    .with_header(field("Content-Type", "font/woff2"))
+                    .with_header(field("Cache-Control", "max-age=86400"));
+                let _ = request.respond(font);
             } else {
                 answer(request, |r| {
                     if guard.is_local(r) && guard.knows(r) {
@@ -617,7 +628,7 @@ fn answer(mut request: Request, reply: impl FnOnce(&mut Request) -> Reply) {
 
 fn page_response() -> Response<std::io::Cursor<Vec<u8>>> {
     // Nothing from elsewhere can load, and nothing can be sent elsewhere.
-    let policy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    let policy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     Response::from_string(PAGE)
         .with_header(field("Content-Type", "text/html; charset=utf-8"))
         .with_header(field("Content-Security-Policy", policy))

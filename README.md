@@ -258,4 +258,5 @@ lost or reordered.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The page uses the fonts Doto and Onest, which are under the
+[SIL Open Font License](crates/doom-cli/src/fonts).

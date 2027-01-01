@@ -6,21 +6,23 @@
 <title>doom</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23fff'%3E%3Crect width='16' height='16' fill='%23000'/%3E%3Ccircle cx='5' cy='4' r='1.6'/%3E%3Ccircle cx='9' cy='4' r='1.6'/%3E%3Ccircle cx='5' cy='8' r='1.6'/%3E%3Ccircle cx='12' cy='8' r='1.6'/%3E%3Ccircle cx='5' cy='12' r='1.6'/%3E%3Ccircle cx='9' cy='12' r='1.6'/%3E%3C/svg%3E">
 <style>
-/* One system: round dots draw every picture, three greys layer the page, white
-   marks a button to press, and blue means only one thing: this needs you.
-   Dither gives depth to the globe, the mist and the blue card. Rows and code use --r, panels and bubbles --R,
-   buttons are pills. Text is 13, 15 or 20. */
+/* One world: a small town at night, drawn in round dots. Every agent has a
+   house. White light means work, darkness means rest, and blue means only one
+   thing: this needs you. What a picture shows is always written beside it too.
+   Headlines are dots as well (Doto); everything to read is Onest. */
+@font-face { font-family: Doto; src: url(/doto.woff2) format("woff2"); font-weight: 900; font-display: swap }
+@font-face { font-family: Onest; src: url(/onest.woff2) format("woff2"); font-weight: 400 700; font-display: swap }
 :root {
   color-scheme: dark;
-  --bg: #0c0c0e; --panel: #151518; --raise: #222227; --lift: #303037;
-  --ink: #f5f5f7; --body: #d2d2d8; --soft: #a0a0aa;
-  --call: #3543ff; --call-deep: #1c26b8; --call-soft: #8d96ff;
-  --r: 12px; --R: 20px;
+  --bg: #0b0b0d; --panel: #151518; --raise: #1b1b1f; --lift: #2b2b31;
+  --ink: #f4f4f6; --body: #cbcbd2; --soft: #9d9da7;
+  --call: #3f55ff; --call-deep: #2436c8; --call-soft: #a9b2ff;
+  --r: 14px; --R: 20px; --edge: 40px;
   --mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
-body { margin: 0; height: 100dvh; background: var(--bg); color: var(--body); font: 15px/1.6 ui-rounded, -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden }
+body { margin: 0; height: 100dvh; background: var(--bg); color: var(--body); font: 15px/1.55 Onest, system-ui, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: start; transition: background .15s }
 /* Where scrollbars take up room, as on Windows: a slim rounded bar without a track or arrows. */
 .bars ::-webkit-scrollbar { width: 12px; height: 12px }
@@ -35,61 +37,82 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .keys :focus-visible { outline: 2px solid #c9c9d2; outline-offset: 2px }
 .keys :is(section, textarea):focus-visible { outline: 0 }
 h1, h2, h3, p { margin: 0; font-size: inherit; font-weight: 400 }
-.name { color: var(--ink); font-weight: 550 }
-.small, .agent p, .agent time, .group, header p, .person p, .person .state, .brand .count { font-size: 13px; color: var(--soft) }
-.cut, .agent b, .agent p, header p, summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.name { color: var(--ink); font-weight: 560 }
+.small { font-size: 13px; color: var(--soft) }
+.cut, summary span, header p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 canvas { display: block; pointer-events: none }
 svg { display: block; flex: none; fill: currentColor }
-#app { height: 100%; display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 10px; padding: 10px }
-#app.team { grid-template-columns: 296px minmax(0, 1fr) 290px }
-
-/* Dot grids */
 circle { transform-box: fill-box; transform-origin: center; transition: scale .6s cubic-bezier(.4, 0, .2, 1) }
 .busy .moves { animation: ripple 2.4s ease-in-out infinite }
-/* A page forms out of dots. */
-@property --dot { syntax: '<length>'; inherits: false; initial-value: 6px }
-@keyframes form { from { --dot: 0px; mask-image: radial-gradient(circle, #000 var(--dot), transparent calc(var(--dot) + 1px)) } to { --dot: 6px; mask-image: radial-gradient(circle, #000 var(--dot), transparent calc(var(--dot) + 1px)) } }
-.forms { mask-size: 7px 7px; animation: form .38s ease-out }
-@media (prefers-reduced-motion: reduce) { .forms { animation: none } }
-@keyframes beat { 0%, 100% { scale: .8 } 50% { scale: 1.2 } }
-@keyframes flip { 0% { opacity: var(--was); scale: 1 } 50% { opacity: var(--was); scale: 1 0 } }
-.flip { animation: flip .5s ease-in-out backwards }
 @keyframes ripple { 0%, 100% { scale: .28 } 50% { scale: 1 } }
 @media (prefers-reduced-motion: reduce) { circle { animation: none !important; transition: none } }
 
-/* Agents */
-nav { display: flex; flex-direction: column; gap: 2px; overflow: auto; padding: 12px 6px }
-.brand { display: flex; align-items: center; gap: 12px; padding: 0 12px 12px; font-size: 20px }
-.brand .count { margin-inline-start: auto; font-weight: 400 }
-.brand .need { background: var(--call); color: #fff; font-weight: 550; padding: 2px 11px; border-radius: 99px }
-.group { padding: 14px 12px 4px }
-.agent { display: grid; grid-template-columns: 32px 1fr auto; column-gap: 14px; align-items: baseline; width: 100%; padding: 11px 12px; border-radius: var(--r); color: var(--soft) }
-.agent svg { grid-row: 1 / 3; align-self: center }
-.agent:hover { background: var(--panel) }
-.agent[aria-current=true] { background: var(--raise) }
+#app { height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(320px, 38%) }
+#app.board { grid-template-columns: minmax(0, 1fr) }
+#app.board aside { display: none }
+
+/* The pages, then every agent, one press away from anywhere */
+nav { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; padding: 14px var(--edge) 12px; position: relative; z-index: 3 }
+.logo { flex: none; font-size: 21px; font-weight: 680; letter-spacing: -.035em; color: var(--ink); margin-inline-end: 16px }
+nav button { display: flex; align-items: center; gap: 9px; padding: 7px 13px; border-radius: 12px; color: var(--soft); white-space: nowrap; flex: none }
+nav button:hover { background: var(--panel); color: var(--ink) }
+nav [aria-current=true] { background: var(--lift); color: var(--ink) }
+.need { background: var(--call); color: #fff; font-size: 13px; font-weight: 560; line-height: 20px; min-width: 20px; padding: 0 7px; border-radius: 99px; text-align: center }
+.agents { display: flex; gap: 4px; margin-inline-start: auto; overflow-x: auto; scrollbar-width: none }
+.agents::-webkit-scrollbar { display: none }
+.agents .name { font-weight: 450; color: inherit; max-width: 190px }
 .agent.busy svg { color: var(--ink) }
-.agent.ask svg { color: var(--call-soft) }
-.agent p { grid-column: 2 / -1 }
-.agent.ask p { color: var(--ink) }
+nav .agent.ask { color: var(--call-soft) }
+
+/* Pictures. The words on top get a dark patch, so dots never cross them. */
+.stage { position: relative }
+.stage .view { position: relative; overflow: hidden }
+.view canvas { width: 100%; height: 100%; position: absolute; inset: 0; transition: opacity .3s } .view canvas.old { opacity: 0; transition: none }
+.many .tag b { max-width: 104px } .many .tag:not(.ask) span { display: none }
+.over { position: absolute; z-index: 2; left: var(--edge); top: 26px; max-width: min(680px, calc(100% - 2 * var(--edge))) }
+.over::before { content: ''; position: absolute; z-index: -1; inset: -40px -70px; background: radial-gradient(closest-side, var(--bg) 55%, transparent) }
+.stage h1 { font: 900 clamp(29px, 3.5vw, 50px)/1 Doto, Onest, sans-serif; letter-spacing: -.045em; word-spacing: -.12em; color: var(--ink); text-wrap: balance; overflow-wrap: anywhere }
+.over p { font-size: 17px; line-height: 1.45; margin-top: 12px; max-width: 46em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere }
+.over .go { margin-top: 18px }
+.stage.mid .over { position: relative; left: 0; top: 0; max-width: 860px; margin: auto; padding: 22px 24px 12px; text-align: center }
+.stage.mid .over::before { display: none } .stage.mid .over p { margin-inline: auto }
+.today .view { height: min(60vh, 600px) } .memory-stage .view { height: min(42vh, 420px) } .team .view { height: clamp(150px, 25vh, 300px) } .new-stage .view { height: clamp(170px, 30vh, 300px) }
+.tag { position: absolute; z-index: 2; translate: -50% -100%; text-align: center; white-space: nowrap; font-size: 13px; line-height: 1.35; color: var(--body); background: #0b0b0dd9; padding: 5px 11px; border-radius: 11px }
+.tag b { display: block; font-size: 14px; font-weight: 560; color: var(--ink); max-width: 170px } .tag.ask b { color: var(--call-soft) }
+button.tag:hover { background: var(--lift) }
+.memory-stage .over { max-width: min(450px, calc(100% - 2 * var(--edge))) }
+/* Without graphics the words are all still there. */
+.flat .view { display: none } .flat .stage .over { position: relative; left: 0; top: 0; padding: 22px var(--edge) 12px } .flat .over::before { display: none }
 
 /* Conversation */
-main { position: relative; isolation: isolate; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--panel); border-radius: var(--R); overflow: hidden }
-header { display: flex; align-items: center; gap: 12px; padding: 18px 20px 14px 28px }
-header div { flex: 1 }
-#back { display: none }
-.quiet, .solid, .plain { display: flex; align-items: center; gap: 9px; padding: 8px 17px; border-radius: 99px; color: var(--ink); font-weight: 550 }
-.quiet, .plain { background: var(--raise) }
-.quiet:hover, .plain:hover { background: var(--lift) }
-.solid { background: var(--ink); color: var(--bg) }
-.solid:hover { background: #fff }
-#log { overflow: auto; padding: 18px 28px 14px; overflow-wrap: anywhere }
-#log > * { max-width: 720px; margin-inline: auto }
-#log > .row { display: flex; margin-block: 24px }
-#log > .row:first-child { margin-top: 0 }
-.you { margin-inline-start: auto; max-width: min(560px, 85%); background: var(--lift); color: var(--ink); padding: 10px 18px; border-radius: var(--R); white-space: pre-wrap }
-.you.going { opacity: .5 }
-.you.long { max-height: 210px; overflow: hidden; mask-image: linear-gradient(#000 60%, transparent) }
-.row.fold { flex-direction: column; align-items: end; gap: 6px } .row.fold .link { margin: 0 12px 0 0 }
+main { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden }
+header { display: flex; align-items: center; gap: 12px; padding: 14px var(--edge) 12px }
+header > div { flex: 1 } header h1 { font-size: 17px }
+header p { font-size: 13px; color: var(--soft) } header p.ask { color: var(--call-soft) }
+.quiet, .solid, .plain, .go, .quieter { display: inline-flex; align-items: center; gap: 9px; padding: 10px 19px; border-radius: var(--r); color: var(--ink); font-weight: 560 }
+.quiet, .plain, .quieter { background: var(--lift) }
+.quiet:hover, .plain:hover, .quieter:hover { background: #3a3a42 }
+.solid, .go { background: var(--ink); color: #101012 }
+.solid:hover, .go:hover { background: #fff }
+.stage.calls .go { background: var(--call); color: #fff } .stage.calls .go:hover { background: #566aff }
+#log { overflow: auto; mask-image: linear-gradient(transparent, #000 16px); padding: 14px var(--edge) 10px; overflow-wrap: anywhere }
+#log > *, footer > *, header > * { max-width: 740px }
+#log > *, footer > * { margin-inline: auto } header { max-width: calc(740px + 2 * var(--edge)); width: 100%; margin-inline: auto }
+/* What you asked is the heading of what follows. */
+.asked { padding-top: 34px; margin-bottom: 14px } .asked:first-child { padding-top: 0 }
+.asked:not(:first-child)::before { content: ''; display: block; height: 4px; margin-bottom: 30px; background: radial-gradient(circle, #3d3d45 1.5px, transparent 1.9px) 0 0 / 9px 4px repeat-x }
+.asked h2 { color: var(--ink); font-size: 27px; line-height: 1.2; letter-spacing: -.022em; font-weight: 580; text-wrap: balance }
+.asked h2.brief { font-size: 20px }
+.rest { margin-top: 12px; background: var(--raise); border-radius: var(--R); padding: 14px 18px; white-space: pre-wrap }
+.rest.long { max-height: 190px; overflow: hidden; mask-image: linear-gradient(#000 60%, transparent) }
+.asked .link { display: inline-block; margin-top: 8px }
+.asked.going { opacity: .5 }
+.said { margin-block: 16px 20px; font-size: 16px; line-height: 1.6 } .said > p:first-child { color: var(--ink) }
+/* A stretch of work: one column for each step, tall where a file changed. */
+.work { margin-block: 20px } .work canvas { width: 100%; height: 44px; margin-bottom: 9px }
+.work summary span { white-space: normal }
+.changed { display: grid; grid-template-columns: minmax(0, max-content) 1fr auto; gap: 7px 18px; align-items: center; margin-top: 14px } .changed code { background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.changed i { height: 8px; width: calc(var(--n) * 8px); max-width: 100%; background: radial-gradient(circle, #e8e8ec 2.6px, transparent 3.1px) 0 0 / 8px 8px }
 .said { margin-block: 20px }
 .said :where(p, ul, ol, pre, blockquote, .table) { margin: 0 } .said * + :is(p, ul, ol) { margin-top: 14px } .said :is(h2, h3) + * { margin-top: 8px } .said * + :is(pre, blockquote, .table) { margin-top: 16px }
 .said :is(ul, ol) { padding-inline-start: 24px } .said li + li { margin-top: 6px } .said li > :is(ul, ol) { margin-top: 6px }
@@ -110,14 +133,10 @@ summary::-webkit-details-marker { display: none }
 summary:hover, details[open] summary { color: var(--ink) }
 details ul { margin: 4px 0 8px 33px; padding: 0; list-style: none }
 details li { margin-top: 8px; font-size: 13px } details li span { display: block; color: var(--body) } details li code { background: none; padding: 0; font-size: 12px; color: var(--soft) }
-.live { display: flex; gap: 14px; align-items: center; color: var(--ink); margin-block: 18px }
-
-#mist { position: absolute; z-index: -1; inset: auto 0 0; width: 100%; height: 130px; opacity: 0; transition: opacity 1s }
-#mist.on { opacity: 1 } #mist.calm { opacity: .55 }
+.live { display: flex; gap: 14px; align-items: center; color: var(--ink); margin-block: 18px } .live .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 /* Asking and writing */
-footer { padding: 6px 28px 24px }
-footer > * { max-width: 720px; margin-inline: auto }
+footer { padding: 6px var(--edge) 22px }
 #ask { position: relative; isolation: isolate; overflow: hidden; display: grid; grid-template-columns: auto 1fr; gap: 0 20px; background: var(--call); color: #fff; border-radius: var(--R); padding: 22px; margin-bottom: 10px }
 #ask canvas { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100% }
 #ask > svg { grid-row: 1 / 4 }
@@ -129,7 +148,7 @@ footer > * { max-width: 720px; margin-inline: auto }
 #ask .plain { background: var(--call-deep); color: #fff }
 #ask .plain:hover { background: #151d92 }
 #ask :focus-visible { outline-color: #fff }
-form { display: flex; align-items: end; gap: 8px; background: var(--raise); padding: 7px 7px 7px 20px; border-radius: 27px }
+form { display: flex; align-items: end; gap: 8px; background: var(--raise); padding: 7px 7px 7px 20px; border-radius: 21px }
 footer form, .new form { transition: background .2s }
 footer form:focus-within, .new form:focus-within { background: #27272c }
 .keys form:has(textarea:focus) { box-shadow: 0 0 0 1.5px #7b7b87 }
@@ -137,19 +156,22 @@ textarea { flex: 1; font: inherit; color: var(--ink); background: none; border: 
 textarea::placeholder { color: var(--soft) }
 #send { width: 40px; height: 40px; padding: 0; justify-content: center }
 #send:disabled { background: var(--lift); color: var(--soft); cursor: default }
-
-/* Everyone, on one page */
-.team-link { display: flex; align-items: center; gap: 14px; width: 100%; padding: 11px 12px; border-radius: var(--r) }
-.team-link svg { margin: 0 5px; color: var(--soft) }
-.team-link:hover { background: var(--panel) }
-.team-link[aria-current=true] { background: var(--raise) }
-.team-link .small { margin-inline-start: auto }
-#board { display: none; overflow: auto; padding: 6px 28px 40px }
-.board #board { display: block; grid-row: 2 / -1 }
-.board #log, .board footer, .board #stop, .board #mist, .board aside { display: none }
-#app.board { grid-template-columns: 296px minmax(0, 1fr) }
-#board h2 { margin: 26px 0 10px }
-#board h2:first-child { margin-top: 8px }
+/* Pages */
+#board { display: none; overflow: auto; grid-row: 1 / -1 }
+.board #board { display: block }
+.board :is(header, #log, footer) { display: none }
+#sheet { padding: 22px var(--edge) 48px }
+#sheet > h2 { margin: 26px 0 10px } #sheet > h2:first-child { margin-top: 0 }
+@keyframes arrive { from { opacity: 0 } }
+.arrives { animation: arrive .22s ease-out }
+.list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px }
+.it { background: var(--panel); border-radius: var(--R); padding: 16px 18px; display: flex; flex-direction: column; gap: 6px }
+.it:hover { background: var(--lift) } .it > div { display: flex; gap: 12px; align-items: baseline } .it time { margin-inline-start: auto; flex: none }
+.it .state { font-size: 13px; color: var(--soft); margin-top: -6px } .it.ask .state { color: var(--call-soft) }
+.it p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere }
+.day { width: 100%; height: 84px; pointer-events: auto; touch-action: pan-y }
+.at { margin: 38px 0 12px; min-height: 1.6em }
+.hours { display: flex; justify-content: space-between; margin-top: 8px }
 .one { background: var(--raise); border-radius: var(--r); margin-top: 6px; color: var(--body) }
 .one { width: 100%; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 14px 18px; align-items: center; padding: 18px 20px 20px }
 .one > .task, .one > .none, .one > .slot, .one > .touch, .one > .share { grid-column: 2 / -1 }
@@ -166,14 +188,12 @@ button.one:hover { background: var(--lift) }
 .one .plain { background: var(--lift); margin-top: 6px }
 .share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
 .share .plain, .share .solid { margin: 0 !important }
-.share input { flex: 1; min-width: 180px; font: inherit; color: var(--ink); background: var(--raise); border: 0; border-radius: 99px; padding: 8px 16px }
+.share input { flex: 1; min-width: 180px; font: inherit; color: var(--ink); background: var(--raise); border: 0; border-radius: var(--r); padding: 8px 16px }
 .link { color: var(--soft); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; margin-inline-end: 14px }
 .link:hover { color: var(--ink) }
 .spent { margin-top: 16px }
 
 /* The factory */
-.say { margin-bottom: 4px } .say h2 { font-size: 27px; line-height: 1.25; letter-spacing: -.01em; font-weight: 400; color: var(--ink); max-width: 26em; margin: 0; text-wrap: balance } .say p { margin-top: 6px; color: var(--soft) }
-.belt { display: block; width: 100%; height: 92px; margin: 24px 0 4px }
 .floor { display: grid; grid-template-columns: var(--cols); gap: 18px; align-items: start }
 .floor > *, .card, .card * { min-width: 0 }
 .station > h2 { margin: 0; font-size: inherit; color: var(--ink); font-weight: 550 } .station > .small { margin-bottom: 14px }
@@ -182,7 +202,7 @@ button.one:hover { background: var(--lift) }
 .whose { display: flex; gap: 10px; align-items: center; margin-bottom: 12px } .whose svg, .pair svg { flex: none; color: var(--ink) }
 .card.call { background: var(--call); color: #e3e5ff; position: relative; isolation: isolate; overflow: hidden } .card.call::after { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle, var(--call-deep) 2.6px, transparent 3.1px) 0 0 / 8px 8px; mask-image: linear-gradient(155deg, transparent 35%, #000) }
 .card.call h3 { color: #fff; font-size: 20px } .card.call .small, .card.call .names { color: #cdd1ff } .card.call svg { color: #fff } .card.call :focus-visible { outline-color: #fff } .card.call .link { color: #fff }
-.go, .quieter { display: inline-block; padding: 10px 20px; border-radius: 99px; font-weight: 550 } .go { background: var(--ink); color: #101010 } .quieter { background: var(--lift); color: var(--ink) } .card.call .go { background: #fff } .card.call .quieter { background: #ffffff26; color: #fff } .go:hover, .quieter:hover { filter: brightness(1.12) } .card :disabled { opacity: .55 }
+.card.call .go { background: #fff } .card.call .quieter { background: #ffffff26; color: #fff } .card.call .quieter:hover { background: #ffffff40 } .card :disabled { opacity: .55 }
 .card .link { margin: 0 } .acts { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 18px }
 .card .steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 9px } .card .steps li { display: flex; gap: 12px; align-items: center; color: #8b8b96 } .card .steps li::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #4a4a54; flex: none } .card .steps .done { color: var(--soft) } .card .steps .done::before { background: var(--soft) } .card .steps .now { color: var(--ink) } .card .steps .now::before { background: #fff; animation: swell 1.1s infinite }
 @keyframes swell { 50% { scale: 1.5 } }
@@ -194,8 +214,7 @@ button.one:hover { background: var(--lift) }
 .talk { margin-top: 14px; display: grid; gap: 10px } .turn { justify-self: start; max-width: 88%; background: #ffffff0d; border-radius: 16px; padding: 10px 14px } .turn.yours { justify-self: end; background: var(--lift) } .turn small { display: flex; gap: 8px; align-items: center; margin-top: 5px; font-size: 13px; color: var(--soft) } .turn small::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor } .turn small.no { color: #fff } .turn small.no::before { background: none; border: 2px solid #fff } .card.call .turn { background: #ffffff1c } .card.call .turn small { color: #d6d9ff }
 .landed { padding: 0 0 14px } .line { margin-bottom: 22px }
 ::view-transition-group(*) { animation-duration: .55s; animation-timing-function: cubic-bezier(.3, 0, .1, 1) }
-@media (prefers-reduced-motion: reduce) { .wire, .card .steps .now::before { animation: none } }
-@media (max-width: 820px) { .say h2 { font-size: 23px } .floor { grid-template-columns: minmax(0, 1fr); gap: 14px } .belt { height: 52px; margin: 18px 0 10px } .station.first { order: -1 } .station.bare { display: none } }
+@media (prefers-reduced-motion: reduce) { .arrives, .wire, .card .steps .now::before { animation: none } }
 button.one { width: 100% }
 .one[aria-pressed=true] { background: var(--lift) }
 
@@ -203,33 +222,14 @@ button.one { width: 100% }
 #oops[hidden] { display: none }
 
 /* A new agent */
-.sum { display: flex; flex-wrap: wrap; gap: 22px 56px; margin: 8px 0 26px }
-.sum > * { display: grid; gap: 14px; justify-items: start; color: var(--soft) }
-.sum svg { color: var(--ink) }
-.sum .world { width: 176px; height: 176px; margin: -8px 20px -40px auto; pointer-events: auto; cursor: pointer }
-.sum .call { color: var(--call-soft) } .sum .call svg { color: #5b68ff }
-button.sum-one:hover span { text-decoration: underline; text-underline-offset: 4px }
-.day { width: 100%; height: 132px; pointer-events: auto; touch-action: pan-y }
-.hours { display: flex; justify-content: space-between; margin-top: 8px }
-.at { margin-bottom: 12px; min-height: 1.6em }
-.lanes { margin: 22px -14px 0 }
-.lane { width: 100%; display: grid; grid-template-columns: 32px minmax(120px, 1fr) minmax(0, 1.7fr) 52px; gap: 16px; align-items: center; padding: 13px 14px; border-radius: var(--r); color: var(--soft) }
-.lane:hover { background: var(--raise) }
-.lane.busy svg { color: var(--ink) } .lane.ask svg { color: var(--call-soft) }
-.lane canvas { width: 100%; height: 14px } .lane time { text-align: end; font-size: 13px }
-.lanes canvas, .day { display: block }
-.new { display: flex; flex-direction: column; margin: -6px -28px -40px; height: calc(100% + 46px) }
-.new > div { flex: 1 0 auto; display: grid; align-content: center; justify-self: center; width: 100%; max-width: 736px; margin: auto; padding: 24px 28px }
-.new > canvas { flex: 0 1 auto; width: 100%; height: clamp(110px, 36vh, 420px); min-height: 70px }
-.new label { display: block; color: var(--ink); font-size: 32px; line-height: 1.2; letter-spacing: -.015em; font-weight: 550; text-align: center; text-wrap: balance; margin-bottom: 26px }
-.new form { display: block; padding: 10px; border-radius: 26px; background: var(--raise) }
-#task { display: block; width: 100%; min-height: 104px; max-height: 40vh; padding: 10px 14px }
+.new { max-width: 720px; margin: auto }
+.new form { display: block; padding: 10px; border-radius: 24px; background: var(--raise) }
+#task { display: block; width: 100%; min-height: 84px; max-height: 40vh; padding: 10px 14px; font-size: 16px }
 .new .bar { display: flex; align-items: center; justify-content: space-between; gap: 10px }
-#where { appearance: none; max-width: 62%; font: inherit; font-size: 13px; color: var(--ink); text-overflow: ellipsis; border: 0; border-radius: 99px; padding: 9px 38px 9px 16px; background: var(--lift) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' fill='%23a3a3ad'%3E%3Ccircle cx='.7' cy='2' r='.55'/%3E%3Ccircle cx='2.1' cy='3.4' r='.55'/%3E%3Ccircle cx='3.5' cy='4.8' r='.55'/%3E%3Ccircle cx='4.9' cy='3.4' r='.55'/%3E%3Ccircle cx='6.3' cy='2' r='.55'/%3E%3C/svg%3E") no-repeat right 15px center / 13px }
+#where { appearance: none; max-width: 62%; font: inherit; font-size: 13px; color: var(--ink); text-overflow: ellipsis; border: 0; border-radius: var(--r); padding: 11px 38px 11px 16px; background: var(--lift) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' fill='%23a3a3ad'%3E%3Ccircle cx='.7' cy='2' r='.55'/%3E%3Ccircle cx='2.1' cy='3.4' r='.55'/%3E%3Ccircle cx='3.5' cy='4.8' r='.55'/%3E%3Ccircle cx='4.9' cy='3.4' r='.55'/%3E%3Ccircle cx='6.3' cy='2' r='.55'/%3E%3C/svg%3E") no-repeat right 15px center / 13px }
 .new .small, .new details { text-align: center; margin: 14px auto 0; max-width: 520px } .new details { font-size: 13px } .new summary { margin: auto }
-.new .solid:disabled { background: var(--lift); color: var(--soft) }
+.new .solid:disabled { background: var(--lift); color: var(--soft); cursor: default }
 .new pre { user-select: all; margin-top: 8px }
-.team-link .need { margin-inline-start: auto; background: var(--call); color: #fff; border-radius: 99px; padding: 2px 11px; font-size: 13px }
 
 /* Memory */
 .memory { margin: 26px 0 }
@@ -242,46 +242,50 @@ button.sum-one:hover span { text-decoration: underline; text-underline-offset: 4
 .memo.yours .solid { background: #fff } .memo.yours .plain { background: var(--call-deep); color: #fff }
 .memo.yours :focus-visible { outline-color: #fff }
 
-/* Team */
-aside { overflow: auto; padding: 18px 8px }
-aside > h2 { padding: 0 14px 12px }
-aside .link { margin: 6px 14px }
+/* Beside a conversation: the agent's room, and what doesn't fit around it */
+aside { display: flex; flex-direction: column; overflow: hidden }
+aside .view { flex: 1; min-height: 200px; position: relative; overflow: hidden }
+#near { flex: 0 1 auto; max-height: 52%; overflow: auto; padding: 16px 24px 20px } #near > h2 { margin-bottom: 10px } #near > .link { margin-top: 4px; display: inline-block }
 
 #empty { height: 100%; display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 420px); gap: 70px; align-items: center; justify-content: center; padding: 30px }
 #empty canvas { width: 100%; aspect-ratio: 1 }
-#empty h1 { font-size: 32px; line-height: 1.2; letter-spacing: -.015em; margin-bottom: 10px }
+#empty h1 { font: 900 40px/1 Doto, Onest, sans-serif; letter-spacing: -.045em; word-spacing: -.12em; margin-bottom: 14px }
 #empty p { color: var(--soft) }
 #empty pre { user-select: all; margin-top: 20px }
 
-@media (max-width: 1080px) { #app, #app.team { grid-template-columns: 270px minmax(0, 1fr) } aside { display: none }
-  #app.clashing:not(.board) { grid-template-rows: minmax(0, 1fr) auto } #app.clashing:not(.board) nav { grid-row: 1 / -1 } #app.clashing:not(.board) aside:not([hidden]) { display: block; grid-column: 2; max-height: 38vh; padding: 0 } }
+@media (max-width: 1000px) {
+  :root { --edge: 24px }
+  #app { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) } #app.board { grid-template-rows: auto minmax(0, 1fr) }
+  aside { order: -1; grid-row: 2; display: block } .board main { grid-row: 2 } aside .view { height: clamp(110px, 20vh, 190px); min-height: 0 }
+  #near { padding: 8px var(--edge) 0 } #near > :not(.link) { display: none } #near:not(.calls) { display: none }
+}
 @media (max-width: 720px) {
-  #app, #app.team { grid-template-columns: minmax(0, 1fr); padding: 0 } #back { display: flex } main { border-radius: 0 } nav { padding: 18px 10px }
-  .sum { gap: 20px 34px } .day { height: 76px } .sum .world { display: none } .lane { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px 14px } .lane canvas { grid-column: 1 / -1; grid-row: 2 }
-  .new { margin-inline: -16px } .new > div { padding-inline: 16px } .new label { font-size: 27px } .new > canvas { height: 24vh }
-  #app.clashing:not(.board) aside:not([hidden]) { grid-column: 1; padding: 0 8px 8px } #app:not(.reading) aside:not([hidden]) { display: none !important }
-  #app:not(.reading) main { display: none } #app.reading nav { display: none }
-  header, footer, #log, #board { padding-inline: 16px } #app.board { grid-template-columns: minmax(0, 1fr) }
-  .one { padding: 15px 14px 16px } .touch > div { grid-template-columns: minmax(0, 1fr) } .one > .task, .one > .none, .one > .slot, .one > .touch, .one > .share { grid-column: 1 / -1 } .who p { max-width: 112px } .map { height: 440px } .tie.people b { display: none } .memo.yours p { flex-basis: 100% } .how { padding: 18px } .track li { font-size: 12px } .talk p { max-width: 92% } textarea { font-size: 16px } .agent { padding-block: 14px }
+  :root { --edge: 16px }
+  .wide { display: none } nav { flex-wrap: wrap; padding-block: 10px 6px; gap: 2px } nav button { padding: 9px 8px; gap: 6px } .logo { margin-inline-end: auto } nav .need { min-width: 18px; padding: 0 5px; line-height: 18px } .agents { order: 9; width: 100%; margin: 0 }
+  .today .over, .memory-stage .over { position: relative; left: 0; top: 0; padding: 14px var(--edge) 0; max-width: none } .over::before { display: none }
+  .today .view { height: 250px } .memory-stage .view { height: 220px } .tag { padding: 3px 8px } .tag span { display: none } .many .tag:not(.ask) { display: none }
+  .list { grid-template-columns: minmax(0, 1fr) } .asked h2 { font-size: 23px } .changed { grid-template-columns: minmax(0, 1fr) auto } .changed i { display: none }
+  .one { padding: 15px 14px 16px } .touch > div { grid-template-columns: minmax(0, 1fr) } .one > .task, .one > .none, .one > .slot, .one > .touch, .one > .share { grid-column: 1 / -1 } .memo.yours p { flex-basis: 100% } textarea { font-size: 16px }
   #ask { grid-template-columns: 1fr } #ask > svg { display: none }
   #empty { grid-template-columns: minmax(0, 1fr); gap: 30px; align-content: center } #empty canvas { order: -1; max-width: 300px }
 }
+@media (max-height: 640px) and (max-width: 1000px) { aside .view { height: 84px } }
+@media (max-width: 820px) { .floor { grid-template-columns: minmax(0, 1fr); gap: 14px } .station.first { order: -1 } .station.bare { display: none } }
 </style>
 </head>
 <body>
 <div id="app" hidden>
-  <nav aria-label="Your agents"></nav>
+  <nav aria-label="Pages and agents"></nav>
   <main>
-    <canvas id="mist" aria-hidden="true"></canvas>
-    <header><button id="back" class="quiet">Agents</button><div><h1 class="name"></h1><p></p></div><button id="stop" class="quiet">Stop</button><button id="close" class="quiet" title="Ends this agent. Claude Code keeps the conversation.">Close agent</button></header>
+    <header><div><h1 class="name"></h1><p></p></div><button id="stop" class="quiet">Stop</button><button id="close" class="quiet" title="Ends this agent. Claude Code keeps the conversation.">Close agent</button></header>
     <section id="log" tabindex="-1" aria-label="Conversation"></section>
-    <section id="board" aria-label="Team"></section>
+    <section id="board" aria-label="Page"><div id="stage" class="stage"><div class="over"></div><div class="view"></div></div><div id="sheet"></div></section>
     <footer>
       <div id="ask" role="group" aria-label="Permission"></div>
       <form><textarea rows="1" aria-label="Message"></textarea><button id="send" class="solid" aria-label="Send"></button></form>
     </footer>
   </main>
-  <aside aria-label="Team"></aside>
+  <aside aria-label="Around this agent"><div class="view"></div><div id="near"></div></aside>
 </div>
 <div id="empty" hidden></div>
 <p id="oops" role="alert" hidden></p>
@@ -303,22 +307,6 @@ const DOTS = {
   main: '...++...|...oo...|..+oo+..|.+oooo+.|.+oooo+.|..+oo+..|...oo...|...++...', go: ' o   |  o  |   o |  o  | o   ',
   agreed: '       |ooooooo|       |       |       |ooooooo|       ', people: '  ooo  | o   o |     o |    o  |   o   |       |   o   ',
 }
-// Numbers in the same dots, five by seven, with the unlit ones faintly there.
-const FIGURES = [[14, 17, 17, 17, 17, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 6, 8, 16, 31], [14, 17, 1, 6, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2], [31, 16, 30, 1, 1, 17, 14], [6, 8, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 2, 12]]
-const shown = new Map()
-const figure = (n, key, size = 12) => {
-  const svg = (tag, props) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) e.setAttribute(k, props[k]); return e }
-  const text = String(n), wide = text.length * 6 - 1, pic = svg('svg', { viewBox: `0 0 ${wide} 7`, width: wide * size, height: 7 * size, 'aria-hidden': 'true' })
-  // A changed number turns over dot by dot, like a station board.
-  const before = shown.get(key) ?? text; shown.set(key, text)
-  const lit = (d, x, y) => FIGURES[d]?.[y] >> (4 - x) & 1 ? 1 : .09
-  ;[...text].forEach((d, k) => { for (let y = 0; y < 7; y++) for (let x = 0; x < 5; x++) {
-    const dot = svg('circle', { cx: k * 6 + x + .5, cy: y + .5, r: .43, opacity: lit(d, x, y) }), was = lit(before.padStart(text.length)[k], x, y)
-    if (before !== text && was !== lit(d, x, y)) { dot.setAttribute('class', 'flip'); dot.style.setProperty('--was', was); dot.style.animationDelay = `${(x + y) * 35}ms` }
-    pic.append(dot)
-  } })
-  return pic
-}
 const was = new Map()
 const sizes = name => [...DOTS[name].replaceAll('|', '')].map(c => ({ o: 1, '+': .62, '.': .28 })[c] ?? 0)
 // With a key, the grid remembers its last shape and melts into the new one.
@@ -339,7 +327,7 @@ const dots = (name, size = 21, key) => {
   if (key) was.set(key, name)
   return n
 }
-const did = text => dots({ Ran: 'run', Read: 'read', Edited: 'edit', Wrote: 'edit', Searched: 'search', Told: 'told', doom: 'told' }[text.split('\n').at(-1).split(' ')[0]] ?? 'use')
+const did = text => dots(deed(text))
 
 // A folder without the part that is the same for all of this person's.
 const short = path => path.replace(/^\\\\\?\\/, '').replace(/^(\/(Users|home)\/|[a-z]:\\Users\\)[^\\/]+/i, '~')
@@ -356,22 +344,12 @@ const SHADES = {
     const z = Math.sqrt(1 - d), lit = Math.max(0, -u * .45 - v * .5 + z * .74), land = drift(Math.atan2(u, z) * 1.5 + t * .35, v * 2.2, 0)
     return .05 + lit * (land > .5 ? 1.05 : .42)
   },
-  // The edge of the same world, close up, with light along the rim.
-  rim: (x, y, t, wide) => {
-    const u = (x - .5) * wide, far = Math.hypot(u, y - 2.42) / 2.2
-    if (far > 1) return Math.max(0, 1 - (far - 1) * 14) * .2
-    const deep = 1 - far, land = drift(u * 1.5 + t * .1, deep * 7, 0)
-    return .03 + (Math.exp(-deep * 7) + .1) * (land > .5 ? 1 : .42)
-  },
-  // The same ball, small: an even glow keeps its edge readable.
-  world: (x, y, t) => { const u = x * 2 - 1, v = y * 2 - 1, d = u * u + v * v; return d > .98 ? 0 : .13 + d * d * .16 + SHADES.globe(x, y, t) * .8 },
   gone: (x, y, t) => SHADES.globe(x, y, t) * .3,
-  mist: (x, y, t) => y * y * (.25 + .75 * drift(x * 5, y * 1.5, t * .8)) * .8,
   call: (x, y, t) => Math.max(0, (x - .5) * 2) ** 1.6 * (.35 + drift(x * 3, y * 1.6, t * .5)),
 }
 // Dots answer to the pointer, and to waves that start where something happened.
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches
-let hand = null, waves = [], entered = 0, lively = 0
+let agentsSeen = false, hand = null, waves = [], entered = 0, lively = 0
 const wake = (ms = 1200) => { lively = Math.max(lively, performance.now() + ms) }
 const wave = n => { if (still || !n) return; const b = n.getBoundingClientRect(); waves.push({ x: b.left + b.width / 2, y: b.top + b.height / 2, at: performance.now() }); wake(2200) }
 const stir = c => {
@@ -399,25 +377,6 @@ const paint = c => {
   g.fill()
 }
 const dither = (shade, cell, ink, c = el('canvas')) => { Object.assign(c.dataset, { shade, cell, ink }); c.setAttribute('aria-hidden', 'true'); return c }
-// The world on Today: a light for each agent. It turns faster the more of them
-// work, and stops with the light that needs the person in front.
-let turned = 0, turnedAt = 0
-const place = id => { let h = 7; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return [h % 628 / 100, (h >>> 10) % 90 / 100 - .45] }
-const lights = c => c.lights.map(({ id, kind }) => { const [lon, lat] = place(id), a = lon - turned, w = c.clientWidth / 2; return { id, kind, x: w + Math.sin(a) * Math.cos(lat) * w * .97, y: w - Math.sin(lat) * w * .97, front: Math.cos(a) } })
-const paintWorld = c => {
-  const now = performance.now() / 1000, passed = Math.min(.2, now - turnedAt), need = c.lights.find(l => l.kind === 'ask'); turnedAt = now
-  if (need) { const off = place(need.id)[0] + .35 - turned; turned += Math.atan2(Math.sin(off), Math.cos(off)) * (still ? 1 : Math.min(1, passed * 2.5)) }
-  else if (!still) turned += passed * (.05 + .16 * Math.min(4, c.lights.filter(l => l.kind === 'busy').length))
-  c.turn = turned * 1.5 / .35; paint(c)
-  const g = c.getContext('2d')
-  for (const { kind, x, y, front } of lights(c)) {
-    if (front < .05) continue
-    const size = (kind === 'idle' ? 3.5 : 5) * (.5 + front / 2), ink = kind === 'ask' ? '#5b68ff' : '#ffffff', beat = still ? .4 : (now * .7) % 1
-    g.fillStyle = '#151518'; g.beginPath(); g.arc(x, y, size + 5, 0, 7); g.fill()
-    g.fillStyle = kind === 'idle' ? '#a0a0aa' : ink; g.beginPath(); g.arc(x, y, size, 0, 7); g.fill()
-    if (kind !== 'idle') { g.globalAlpha = (1 - beat) * front; g.strokeStyle = ink; g.lineWidth = 2; g.beginPath(); g.arc(x, y, size + beat * 15, 0, 7); g.stroke(); g.globalAlpha = 1 }
-  }
-}
 // The day: a column for every ten minutes, a dot or more for each agent that
 // worked, and blue where one waited for the person.
 const STEPS = 72, stepNow = () => Math.floor(Date.now() / 600000)
@@ -439,17 +398,24 @@ const paintDay = c => {
     }
   }
 }
-const paintAll = () => document.querySelectorAll('canvas').forEach(c => { if (c.lights) paintWorld(c); else if (c.steps) paintDay(c); else if (c.belt) paintBelt(c); else if (c.id !== 'mist' || c.className) paint(c) })
-dither('mist', 6, '#2c2c33', $('#mist'))
-// Slow drift, and none at all in a hidden tab or for people who prefer less motion.
-// Smooth while something reacts, and slow otherwise to spare the battery.
-if (!still) (function next() { if (!document.hidden) paintAll(); setTimeout(next, performance.now() < lively ? 33 : 90) })()
+const paintAll = () => { document.querySelectorAll('canvas').forEach(c => { if (c.steps) paintDay(c); else if (c.work) paintWork(c); else if (c.dataset.shade) paint(c) }); paintScene() }
+// Slow movement, and none at all in a hidden tab or for people who prefer less.
+// Smooth while something reacts, slow otherwise, and slower still while you are
+// in another window, to spare the battery.
+if (!still) (function next() {
+  const now = performance.now(), isLively = now < lively
+  if (!document.hidden && agentsSeen) { if (!slow || stale || isLively && waves.length) paintAll(); else document.querySelectorAll('canvas').forEach(c => { if (c.dataset.shade) paint(c) }) }
+  setTimeout(next, isLively ? 33 : document.hasFocus() ? 80 : 400)
+})()
+else setInterval(() => { if (!document.hidden && stale) paintScene() }, 200)
 addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { hand = { x: e.clientX, y: e.clientY }; wake(500) } })
-document.documentElement.addEventListener('pointerleave', () => { hand = null })
-addEventListener('resize', () => { paintAll() })
+document.documentElement.addEventListener('pointerleave', () => { hand = null; stale = true })
+addEventListener('resize', () => { stale = true; placeTags(); paintAll() })
 
 // The address carries the secret once; after that this tab remembers it.
 if (location.hash.length > 1) { sessionStorage.doom = location.hash.slice(1); history.replaceState(null, '', '/') }
+// A new address pasted into an old tab changes only its end, which loads nothing by itself.
+addEventListener('hashchange', () => { if (location.hash.length > 1) location.reload() })
 const call = async (path, body) => {
   const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Doom': sessionStorage.doom ?? '' }, body: body && JSON.stringify(body) })
   const said = await r.json()
@@ -459,6 +425,158 @@ const call = async (path, body) => {
 
 let view = 'today', day = {}, own = null, fits = [], expected = null, projects = null, start = 'claude', agents = [], chosen = null, drafts = new Map(), drawn = {}, sending = new Map()
 const box = $('textarea'), app = $('#app')
+// The town. Each scene is a small 3D world worked out by the graphics card at
+// one point per dot, and then drawn as round dots. Without one, the page works
+// the same and only the pictures are missing.
+const LIB = `#version 300 es
+precision highp float;precision highp int;uniform vec2 R;uniform float T,S,K,F;uniform int M,N,C;uniform vec4 H[8];uniform vec3 ro,ta;out vec4 o;
+float h1(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+1.),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*ns(p);p=p*2.03+7.;a*=.5;}return s;}
+float box(vec3 p,vec3 b,float r){vec3 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.)-r;}
+float cap(vec3 p,vec3 a,vec3 b,float r){vec3 q=p-a,d=b-a;return length(q-d*clamp(dot(q,d)/dot(d,d),0.,1.))-r;}
+vec2 U(vec2 a,vec2 b){return a.x<b.x?a:b;}
+// Someone: waving, standing, at a desk, asleep.
+float stand(vec3 p,bool waves){float w=.1*sin(T*4.),d=min(box(p-vec3(-.18,.45,0),vec3(.13,.46,.16),.04),box(p-vec3(.18,.45,0),vec3(.13,.46,.16),.04));d=min(d,box(p-vec3(0,1.35,0),vec3(.38,.47,.23),.07));d=min(d,length(p-vec3(0,2.2,0))-.34);d=min(d,cap(p,vec3(-.48,1.65,0),vec3(-.52,.95,0),.1));return min(d,cap(p,vec3(.48,1.65,0),waves?vec3(.8+w,2.45,-.05):vec3(.52,.95,0),.1));}
+float desk(vec3 p){float d=box(p-vec3(-.55,.38,0),vec3(.32,.38,.34),.04);d=min(d,box(p-vec3(.72,1.12,0),vec3(.62,.05,.62),.02));d=min(d,box(p-vec3(1.2,.55,0),vec3(.06,.55,.55),.02));vec3 q=p-vec3(.82,1.42,0);q.xy=mat2(.95,-.31,.31,.95)*q.xy;return min(d,box(q,vec3(.03,.3,.42),.01));}
+float works(vec3 p){float y=.03*sin(T*9.),d=min(desk(p),box(p-vec3(-.55,1.24,0),vec3(.25,.47,.36),.07));d=min(d,length(p-vec3(-.48,2.06+.02*sin(T*2.),0))-.33);d=min(d,box(p-vec3(-.2,.85,0),vec3(.48,.13,.32),.04));d=min(d,box(p-vec3(.2,.42,0),vec3(.13,.42,.3),.04));return min(d,cap(p,vec3(-.5,1.55,-.42),vec3(.35,1.27+y,-.3),.09));}
+float sleeps(vec3 p){float b=.03*sin(T*1.4),d=box(p-vec3(.15,.2,0),vec3(1.35,.2,.6),.06);d=min(d,box(p-vec3(.1,.66+b*.5,0),vec3(.5,.23+b*.4,.36),.1));d=min(d,length(p-vec3(-.75,.72,0))-.34);d=min(d,cap(p,vec3(.6,.55,-.16),vec3(1.3,.52,-.16),.13));return min(d,cap(p,vec3(.6,.55,.16),vec3(1.3,.52,.16),.13));}
+vec2 map(vec3 p);
+vec2 go(vec3 a,vec3 d,float m){float t=.01;for(int i=0;i<150;i++){vec2 h=map(a+d*t);if(h.x<.0012*t+.0008)return vec2(t,h.y);t+=h.x;if(t>m)break;}return vec2(-1);}
+vec3 nor(vec3 p){vec2 e=vec2(.004,0);return normalize(vec3(map(p+e.xyy).x-map(p-e.xyy).x,map(p+e.yxy).x-map(p-e.yxy).x,map(p+e.yyx).x-map(p-e.yyx).x));}
+float sh(vec3 p,vec3 l,float m){float r=1.,t=.06;for(int i=0;i<36;i++){float h=map(p+l*t).x;r=min(r,9.*h/t);t+=clamp(h,.04,.6);if(r<.01||t>m)break;}return clamp(r,0.,1.);}
+float ao(vec3 p,vec3 n){return clamp(1.-1.6*(.12-map(p+n*.12).x+.5*(.35-map(p+n*.35).x)),0.,1.);}
+void cam(out vec3 a,out vec3 d,out vec2 u){u=(gl_FragCoord.xy-.5*R)/R.y*S;vec3 f=normalize(ta-ro),r=normalize(cross(vec3(0,1,0),f)),v=cross(f,r);a=ro;d=normalize(u.x*r+u.y*v+F*f);}
+`
+const TOWN = `
+float G(vec2 p){float h=.55*sin(p.x*.33+.4)+.5*cos(p.y*.3+p.x*.12)+.1*ns(p*2.)-smoothstep(-2.,-9.,p.y)*.5;if(p.y<12.)return h;return h+smoothstep(12.,34.,p.y)*(13.*pow(fbm(p*.085+3.),1.7)-1.2);}
+vec2 map(vec3 p){vec2 r=vec2((p.y-G(p.xz))*.55,0.);for(int i=0;i<N;i++){vec3 q=p-H[i].xyz;float far=length(q)-2.2;if(far>.4){r.x=min(r.x,far);continue;}float d=box(q,vec3(.85,.65,.7),.02);vec3 k=q-vec3(0,.62,0);d=min(d,max(dot(vec2(abs(k.x),k.y),vec2(.62,.785))-.62,max(-k.y,abs(k.z)-.85)));d=min(d,box(q-vec3(.45,1.1,.1),vec3(.12,.42,.12),.01));r=U(r,vec2(d,1.+float(i)));}return r;}
+void main(){vec3 a,d;vec2 u;cam(a,d,u);vec2 h=go(a,d,75.);float L=0.,B=0.;vec3 l=normalize(vec3(-.55,.5,-.12));
+if(h.x<0.){vec2 m=u-vec2(min(.52,.5*R.x/R.y*S-.2),.27);float r=length(m);L=.11*smoothstep(.3,-.12,u.y)*(.5+.9*fbm(u*vec2(3,9)+vec2(T*.02,0)))+.22*exp(-r*7.);float s=h1(floor(gl_FragCoord.xy));if(r<.105)L=.62+.34*fbm(m*16.)-.45*smoothstep(-.02,.1,m.x-m.y*.4);else if(s>.9965)L=.3+.65*abs(sin(T*.6+s*9e3));}
+else{vec3 p=a+d*h.x,n=nor(p);float df=max(dot(n,l),0.)*sh(p+n*.03,l,16.);
+if(h.y<.5){L=mix(.05+.42*df*(.55+.7*ns(p.xz*7.)),.07+.75*df,smoothstep(12.,40.,p.z));for(int i=0;i<N;i++){if(H[i].w<.5)continue;vec2 g=p.xz-H[i].xz+vec2(0,1.7);float w=exp(-dot(g,g)*.55);if(H[i].w>1.5){if(w>.1){L=max(L,w*(1.+.08*sin(T*2.)));B=1.;}}else L+=.5*w;}}
+else{int i=int(h.y-.5);vec3 q=p-H[i].xyz;L=(n.y>.3?.3:.11)+.62*df;if(n.z<-.7&&q.y>-.2&&q.y<.36&&abs(abs(q.x)-.42)<.22){L=H[i].w<.5?.02:.93+.05*sin(T*5.+float(i)*2.);B=H[i].w>1.5?1.:0.;}if(n.z<-.7&&abs(q.x)<.13&&q.y<.1)L=.02;}}
+o=vec4(clamp(L,0.,1.),B,0,1);}`
+const SCENES = {
+  today: { ro: [0, 3.6, -13], ta: [0, 3.7, 6], F: 1.35, min: 1.9, code: TOWN },
+  // One house close up. Its light goes on as soon as there is something to do.
+  plot: { ro: [0, 1.9, -4.6], ta: [0, 2.15, 6], F: 1.5, min: 1.6, code: TOWN },
+  // An agent at home: M is 0 when it asks, 1 at work, 2 at rest.
+  room: { ro: [.1, 2.7, -9.4], ta: [.05, 2.45, 1], F: 1.6, min: .98, code: `
+vec2 map(vec3 p){vec2 r=vec2(min(p.y,min(2.6-p.z,min(3.4-abs(p.x),5.9-p.y))),0.);r=U(r,vec2(M==1?works(p-vec3(.1,0,.5)):desk(p-vec3(M==0?.35:.95,0,M==0?.5:1.1)),1.));if(M==0)r=U(r,vec2(stand(p-vec3(-1.25,0,-.6),true),2.));if(M==2)r=U(r,vec2(sleeps(p-vec3(-1.15,0,-.5)),6.));
+vec3 l=p-vec3(.45,4.05,-1.);float c=max(dot(vec2(length(l.xz),l.y),vec2(.8,.6))-.36,abs(l.y)-.24);c=min(c,max(length(l.xz)-.025,-l.y));r=U(r,vec2(c*.9,3.));
+vec3 b=p-vec3(1.75,2.95,2.3);if(box(b-vec3(0,.3,0),vec3(1.1,.6,.4),0.)<.5){float d=box(b,vec3(1.05,.045,.3),.01),i=clamp(floor((b.x+.9)/.2),0.,7.),x=b.x+.8-i*.2,hh=.24+.16*h1(vec2(i,3.));d=min(d,box(vec3(x,b.y-.05-hh,b.z),vec3(.075,hh,.2),.01)*.8);r=U(r,vec2(d,1.));}
+vec3 g=p-vec3(-2.45,0,1.7);float pl=max(length(g.xz)-.26-.12*g.y,abs(g.y-.3)-.3);for(int i=0;i<5;i++){float a=float(i)*1.257+.4;pl=min(pl,cap(g,vec3(0,.6,0),vec3(cos(a)*.5,1.35+.25*sin(a*3.),sin(a)*.5),.085));}r=U(r,vec2(pl*.9,1.));
+vec3 k=p-vec3(1.75,.0,-1.2);float br=.012*sin(T*1.6),ct=length((k-vec3(0,.2,0))*vec3(.62,1.25-br*4.,1.))-.27;ct=min(ct*.8,length(k-vec3(-.42,.3,-.12))-.19);ct=min(ct,cap(k,vec3(-.53,.4,-.12),vec3(-.56,.54,-.12),.045));ct=min(ct,cap(k,vec3(-.32,.4,-.12),vec3(-.29,.54,-.12),.045));return U(r,vec2(min(ct,cap(k,vec3(.4,.08,0),vec3(.1,.07,-.42),.055)),1.));}
+void main(){vec3 a,d;vec2 u;cam(a,d,u);vec2 h=go(a,d,30.);float L=0.,B=0.;if(h.x>0.){vec3 p=a+d*h.x,n=nor(p),l=vec3(.45,3.6,-1.)-p;vec2 w=p.xy-vec2(-1.45,3.75);bool wall=h.y<.5&&p.z>2.55;float dl=length(l);l/=dl;
+float lamp=M==2?0.:max(dot(n,l),0.)*min(1.,6.2/(1.+dl*dl*.5))*sh(p+n*.03,l,dl-.12),moon=max(dot(n,normalize(vec3(-.35,.7,-.65))),0.);L=(.05+(M==2?.3:.2)*moon+1.05*lamp)*mix(.6,1.,ao(p,n));
+if(h.y<.5&&p.y<.05){float rr=length((p.xz-vec2(.1,.2))*vec2(.75,1.));L*=rr<2.1?(rr>1.9?1.25:.8):(.62+.3*step(.06,fract(p.x*1.3)));}
+L*=1.-.65*smoothstep(2.9,3.38,abs(p.x));if(M==0){B=step(.12,lamp);L*=.6;}if(h.y>1.5&&h.y<2.5){B=1.;L=.74+.2*moon+.3*lamp-.35*smoothstep(.5,.05,-n.z);}if(h.y>2.5&&h.y<3.5){L=M==2?.16+.2*moon:n.y<-.3?1.:p.y>4.3?.3:.6;B=M==0?1.:0.;}if(h.y>5.5)L=.16+.75*moon;
+if(wall&&abs(w.x)<.95&&abs(w.y)<1.15){B=0.;L=.03+.1*fbm(w*2.);float r=length(w-vec2(.3,.35));L=r<.36?.7+.3*fbm(w*9.):L+.25*exp(-(r-.36)*4.);if(w.y<-.55+.44*fbm(vec2(w.x*2.,1.)))L=.16;if(h1(floor(gl_FragCoord.xy))>.994)L=.8;if(abs(w.x)<.045||abs(w.y+.05)<.045)L=.42;}else if(wall&&abs(w.x)<1.08&&abs(w.y)<1.28)L=.5;}
+o=vec4(clamp(L,0.,1.),B,0,1);}` },
+  // Two sides and the stone between them. K lowers it into place, M is 1 when
+  // someone stands on the far side and 0 when that side is main.
+  bridge: { ro: [0, 3.1, -15], ta: [0, 2.75, 0], F: 2.35, min: 1.75, code: `
+vec2 map(vec3 p){float x=abs(p.x),s=box(p-vec3(0,.7,0),vec3(40.,1.9,1.),.03);s=max(s,3.25-length(p.xy-vec2(0,-1.3)));s=max(s,2.35-length(vec2(mod(x-6.1+3.,6.)-3.+(x<3.1?9.:0.),p.y+1.3)));float g=.72+.12*(p.y-1.9);s=max(s,g-x);vec2 r=vec2(s,1.);r=U(r,vec2(max(box(p-vec3(0,2.72,-.92),vec3(40.,.17,.09),.02),g-x),1.));
+vec3 k=p-vec3(0,mix(3.75+.14*sin(T*1.6),2.2,K),0);r=U(r,vec2(max(box(k,vec3(.95,.66,1.),.03),abs(k.x)-(.68+.12*k.y))*.95,2.));
+vec3 q=vec3(p.x+2.6,p.y-2.6,p.z);r=length(q-vec3(0,1.2,0))<2.?U(r,vec2(stand(q,C==1&&K<.5),3.)):vec2(min(r.x,length(q-vec3(0,1.2,0))-1.6),r.y);
+q=vec3(p.x-2.6,p.y-2.6,p.z);if(M==1)r=length(q-vec3(0,1.2,0))<2.?U(r,vec2(stand(q,false),3.)):vec2(min(r.x,length(q-vec3(0,1.2,0))-1.6),r.y);
+else{q.x-=.6;float d=box(q-vec3(0,.75,.1),vec3(1.05,.75,.7),.02);vec3 k=q-vec3(0,1.48,.1);d=min(d,max(dot(vec2(abs(k.x),k.y),vec2(.62,.785))-.76,max(-k.y,abs(k.z)-.85)));r=U(r,vec2(d,4.));}return r;}
+float lit(vec3 p,vec2 h,out float B){vec3 l=normalize(vec3(-.5,.7,-.6)),n=nor(p);float L=(.06+.9*max(dot(n,l),0.)*sh(p+n*.03,l,16.))*mix(.5,1.,ao(p,n));B=0.;if(h.y<1.5){float w=floor(p.y*2.4);vec2 b=vec2(fract(p.x*.9+.5*mod(w,2.)),fract(p.y*2.4));if(b.x<.07||b.y<.12)L*=.45;L*=.72+.35*h1(vec2(floor(p.x*.9+.5*mod(w,2.)),w));L*=smoothstep(19.,6.,abs(p.x))*.95+.05;}else if(h.y<2.5){B=C==1?1.:0.;L=.32+.8*L;}else if(h.y<3.5)L=.2+.85*L;else{vec2 q=p.xy-vec2(3.2,3.4);if(n.z<-.7&&abs(abs(q.x)-.5)<.24&&abs(q.y)<.32)L=.98;if(n.z<-.7&&abs(q.x)<.14&&q.y<.1)L=.02;}return L;}
+float sky(vec2 u){float r=length(u-vec2(0,.1)),L=.09*smoothstep(.34,-.2,u.y)*(.4+fbm(u*vec2(3,12)+vec2(T*.015,0)))+.16*exp(-max(r-.3,0.)*13.);if(r<.3)L=.2+.2*fbm(u*9.);else if(h1(floor(gl_FragCoord.xy))>.997)L=.6;return L;}
+void main(){vec3 a,d;vec2 u;cam(a,d,u);vec2 h=go(a,d,45.);float L,B=0.,tw=d.y<0.?(-1.15-a.y)/d.y:-1.;if(h.x>0.&&(tw<0.||h.x<tw))L=lit(a+d*h.x,h,B);else if(tw>0.){vec3 p=a+d*tw;float w=(ns(vec2(p.x*1.2+T*.3,p.z*3.-T*.5))-.5)*.09;vec3 e=normalize(vec3(d.x+w,-d.y,d.z));vec2 k=go(p,e,40.);if(k.x>0.)L=.5*lit(p+e*k.x,k,B);else L=.06+.22*exp(-abs(p.x)*.3)*step(.45,ns(vec2(p.x*1.6,p.z*5.-T)));}else L=sky(u);o=vec4(clamp(L,0.,1.),B,0,1);}` },
+  // What has been decided, as books. M is 1 when one waits for an answer.
+  library: { ro: [0, 2.9, -10], ta: [0, 2.75, 1], F: 1.75, min: 1.9, code: `
+vec2 map(vec3 p){vec2 r=vec2(min(p.y,2.6-p.z),0.);if(p.z>.9){float w=clamp(floor(p.y/1.25),0.,5.),y=p.y-w*1.25;r=U(r,vec2(max(min(y,1.25-y)-.05,1.5-p.z),1.));r=U(r,vec2(max(abs(mod(p.x+2.,4.)-2.)-.07,1.5-p.z),1.));
+float i=floor(p.x/.25);for(int k=-1;k<2;k++){float j=i+float(k),e=h1(vec2(j,w+2.)),hh=.32+.2*h1(vec2(j,w*3.+1.));if(e<.12||abs(mod(j*.25+.125+2.,4.)-2.)<.2)continue;bool bl=M==1&&w==2.&&j==9.;float z=1.75+.18*e-(bl?.55+.05*sin(T*1.6):0.);r=U(r,vec2(box(vec3(p.x-(j+.5)*.25,y-.05-hh,p.z-z-.4),vec3(.098,hh,.42),.015)*.85,bl?2.:3.+e));}}else r.x=min(r.x,max(.35,.95-p.z));
+vec3 q=p-vec3(1.1,0,-.6);r=U(r,vec2(stand(vec3(-q.x,q.y,q.z),false),1.));
+float ld=min(cap(p,vec3(4.24,0,-.5),vec3(4.24,6.8,1.35),.06),cap(p,vec3(4.96,0,-.5),vec3(4.96,6.8,1.35),.06)),ry=clamp(floor(p.y/.6),0.,10.)*.6+.3;r=U(r,vec2(min(ld,cap(p,vec3(4.24,ry,-.5+ry*.272),vec3(4.96,ry,-.5+ry*.272),.045))*.9,1.));return U(r,vec2(length(p-vec3(.38,1.05,-.75))-.16,5.));}
+void main(){vec3 a,d;vec2 u;cam(a,d,u);vec2 h=go(a,d,30.);float L=0.,B=0.;if(h.x>0.){vec3 p=a+d*h.x,n=nor(p),l=vec3(1.2,3.3,-2.6)-p;float dl=length(l);l/=dl;float df=max(dot(n,l),0.)*min(1.15,9./(1.+dl*dl*.5));L=(.03+df*(.35+.65*sh(p+n*.04,l,dl)))*mix(.45,1.,ao(p,n));if(h.y>=3.&&h.y<4.5)L*=.45+.75*h1(vec2(floor(p.x/.25),floor(p.y/1.25)*3.));if(h.y<.5&&p.y<.05)L*=.5+.2*step(.05,fract(p.x*.9));if(h.y>4.5)L=.94+.06*sin(T*3.);if(h.y>1.5&&h.y<2.5){B=1.;L=.6+.6*L;}L*=smoothstep(1.05,.35,length(u*vec2(.55,.7)-vec2(.1,0)));if(B>.5)L=max(L,.7);}
+o=vec4(clamp(L,0.,1.),B,0,1);}` },
+}
+// The second step. Dots brighten near the pointer and as a wave passes.
+const DOT = `#version 300 es
+precision highp float;precision highp int;uniform sampler2D I;uniform float D;uniform vec2 N;uniform vec3 P,W;out vec4 o;
+float B(ivec2 p){int q=0;for(int i=0;i<3;i++)q=q*4+(((p.x^p.y)>>i)&1)*2+((p.y>>i)&1);return (float(q)+.5)/64.;}
+void main(){vec2 g=gl_FragCoord.xy/D;ivec2 c=ivec2(g);vec4 t=texelFetch(I,min(c,ivec2(N)-1),0);float L=pow(t.x,.92);vec2 a=(vec2(c)-P.xy/D)/16.,w=vec2(c)-W.xy/D;L+=step(.02,L)*(.3*P.z*exp(-dot(a,a))+.4*(1.-W.z)*exp(-pow((length(w)-W.z*340.)/12.,2.)));
+float r=length(fract(g)-.5),m=1.-smoothstep(.43-.7/D,.43+.35/D,r);vec3 x=mix(vec3(.42,.42,.45),vec3(.97,.97,.98),smoothstep(0.,.75,L)),b=mix(vec3(.19,.25,.95),vec3(.58,.65,1.),smoothstep(.3,1.,L));o=vec4(mix(vec3(.043,.043,.051),t.y>.5?b:x,step(B(c),L)*m),1);}`
+
+const scene = el('canvas', { id: 'scene' }), ground = (x, z) => .55 * Math.sin(x * .33 + .4) + .5 * Math.cos(z * .3 + x * .12) + .05
+scene.setAttribute('aria-hidden', 'true')
+let gl = null, later = null, built = {}, paper = null, set = null, fitted = 1, slow = false, timed = [], stale = true
+const begin = () => {
+  built = {}; paper = null
+  gl = scene.getContext('webgl2', { antialias: false, powerPreference: 'low-power' })
+  app.classList.toggle('flat', !gl); if (!gl) return
+  later = gl.getExtension('KHR_parallel_shader_compile')
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+}
+scene.addEventListener('webglcontextlost', e => { e.preventDefault(); gl = null; app.classList.add('flat') })
+scene.addEventListener('webglcontextrestored', () => { begin(); stale = true })
+// Some computers take a while to prepare a scene. The page never waits for it.
+const program = (name, code) => {
+  let p = built[name]
+  if (!p) {
+    p = built[name] = { id: gl.createProgram(), at: {} }
+    for (const [type, text] of [[gl.VERTEX_SHADER, '#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0,1);}'], [gl.FRAGMENT_SHADER, code]]) { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p.id, s) }
+    gl.bindAttribLocation(p.id, 0, 'p'); gl.linkProgram(p.id)
+  }
+  if (!p.isReady) {
+    if (later && !gl.getProgramParameter(p.id, later.COMPLETION_STATUS_KHR)) return null
+    if (!gl.getProgramParameter(p.id, gl.LINK_STATUS)) { if (!gl.isContextLost()) { console.error(name, ...gl.getAttachedShaders(p.id).map(s => gl.getShaderInfoLog(s))); app.classList.add('flat'); gl = null } return null }
+    p.isReady = true
+  }
+  return p
+}
+const put = (p, name, kind, ...v) => gl['uniform' + kind](p.at[name] ??= gl.getUniformLocation(p.id, name), ...v)
+const paintScene = () => {
+  if (!gl || !set || !scene.isConnected) return
+  const s = SCENES[set.name], sharp = Math.min(2, devicePixelRatio || 1), wide = scene.clientWidth, W = Math.round(wide * sharp), H = Math.round(scene.clientHeight * sharp); if (!W || !H) return
+  const first = program(set.name === 'plot' ? 'today' : set.name, LIB + s.code), second = program('dots', DOT); if (!first || !second) return
+  const D = Math.round((wide < 700 ? 2.5 : 3) * sharp), w = Math.ceil(W / D), h = Math.ceil(H / D), from = performance.now(), passed = waves.at(-1), edge = scene.getBoundingClientRect()
+  if (!paper || paper.W !== W || paper.H !== H) {
+    paper ??= { picture: gl.createTexture(), frame: gl.createFramebuffer() }; Object.assign(paper, { W, H }); scene.width = W; scene.height = H
+    gl.bindTexture(gl.TEXTURE_2D, paper.picture); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST)
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, paper.frame); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, paper.picture, 0)
+  }
+  fitted = still || slow ? set.fit : Math.abs(set.fit - fitted) < .004 ? set.fit : fitted + (set.fit - fitted) * .13
+  const spots = new Float32Array(32); set.houses.forEach((v, i) => spots.set(v, i * 4))
+  gl.bindFramebuffer(gl.FRAMEBUFFER, paper.frame); gl.viewport(0, 0, w, h); gl.useProgram(first.id)
+  put(first, 'R', '2f', w, h); put(first, 'T', '1f', still ? 8 : 8 + from / 1000 % 3600); put(first, 'S', '1f', Math.max(1, s.min / (W / H))); put(first, 'K', '1f', fitted); put(first, 'F', '1f', s.F)
+  put(first, 'M', '1i', set.mode); put(first, 'C', '1i', set.call); put(first, 'N', '1i', set.houses.length); put(first, 'H', '4fv', spots); put(first, 'ro', '3fv', s.ro); put(first, 'ta', '3fv', s.ta)
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.useProgram(second.id)
+  put(second, 'D', '1f', D); put(second, 'N', '2f', w, h); put(second, 'P', '3f', hand ? (hand.x - edge.left) * sharp : 0, hand ? (edge.bottom - hand.y) * sharp : 0, hand && !still ? 1 : 0)
+  put(second, 'W', '3f', passed ? (passed.x - edge.left) * sharp : 0, passed ? (edge.bottom - passed.y) * sharp : 0, passed ? Math.min(1, (from - passed.at) / 2200) : 1)
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+  // Without a real graphics card a moving picture would keep the computer busy.
+  if (timed.length < 5) { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); timed.push(performance.now() - from); if (timed.length === 5) slow = timed.slice(1).sort((a, b) => a - b)[1] > 24 }
+  stale = false; scene.classList.remove('old')
+}
+// Where a point of the scene is on the page, for the names above it.
+const spot = (s, p, w, h) => {
+  const less = (a, b) => a.map((v, i) => v - b[i]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], one = a => a.map(v => v / Math.hypot(...a))
+  const f = one(less(s.ta, s.ro)), r = one(cross([0, 1, 0], f)), v = cross(f, r), q = less(p, s.ro), z = s.F / dot(q, f) * h / Math.max(1, s.min / (w / h))
+  return [w / 2 + dot(q, r) * z, h / 2 - dot(q, v) * z]
+}
+const placeTags = () => { if (set) for (const n of scene.parentElement?.querySelectorAll('.tag') ?? []) { const w = scene.clientWidth, half = n.offsetWidth / 2 + 6, [x, y] = spot(SCENES[set.name], n.at, w, scene.clientHeight); n.style.left = Math.max(half, Math.min(w - half, x)) + 'px'; n.style.top = Math.max(n.offsetHeight + 4, y) + 'px' } }
+// Shows a scene in a place on the page. Names are { at, title, sub, call, open }.
+const picture = (host, name, { mode = 0, call = 0, fit = 1, houses = [], tags = [] } = {}) => {
+  if (set?.name !== name) { fitted = fit; stale = true; scene.classList.add('old') }
+  const now = JSON.stringify([name, mode, call, fit, houses]); if (set?.now !== now) stale = true
+  set = { name, mode, call, fit, houses, now }
+  const names = JSON.stringify([name, tags.map(t => [t.at, t.title, t.sub, t.call, t.id])])
+  if (host.names !== names || scene.parentElement !== host) {
+    host.names = names; host.classList.toggle('many', tags.length > 4)
+    const held = host.contains(document.activeElement) && document.activeElement.dataset.key
+    host.replaceChildren(scene, ...tags.map(t => { const n = el(t.open ? 'button' : 'div', { className: `tag ${t.call ? 'ask' : ''}`, at: t.at, onclick: t.open ?? null }, el('b', { className: 'cut', textContent: t.title }), t.sub ? el('span', { textContent: t.sub }) : null); if (t.id) n.dataset.key = `tag ${t.id}`; return n }))
+    if (held) host.querySelector(`[data-key="${CSS.escape(held)}"]`)?.focus()
+    placeTags()
+  }
+}
 // The factory: one card for each piece of work, which moves from Making over
 // Fitting and Ready into main. A blue card is the only kind that needs you.
 const openFiles = new Set()
@@ -576,34 +694,26 @@ const cards = a => {
   return out.filter(c => c.part !== 'ready' || (c.key === 'main' ? !open.size : !open.has(c.key))).sort((x, y) => y.call - x.call)
 }
 const calls = () => floors().reduce((n, a) => n + cards(a).filter(c => c.call).length, 0) + callers()
-// Dots travel to main. Behind work that does not fit they pile up.
-const gates = new Map()
-const paintBelt = c => {
-  const w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2), size = 9, rows = Math.floor(h / size), t = still ? 1 : performance.now() / 1000
-  if (!w || !rows) return
-  if (c.width !== Math.round(w * sharp) || c.height !== Math.round(h * sharp)) { c.width = Math.round(w * sharp); c.height = Math.round(h * sharp) }
-  const g = c.getContext('2d'), { root, shut } = c.belt, was = gates.get(root) ?? shut, gate = still ? shut : was + (shut - was) * .08; gates.set(root, gate)
-  const ready = c.parentElement.querySelector('.station:nth-child(3)'), jam = ready && innerWidth > 820 ? ready.offsetLeft - c.offsetLeft - 22 : w * .5
-  g.setTransform(sharp, 0, 0, sharp, 0, 0); g.clearRect(0, 0, w, h)
-  for (let i = 0; i < Math.floor(w / size); i++) for (let j = 0; j < rows; j++) {
-    const x = i * size + size / 2, y = j * size + size / 2, mid = 1 - Math.abs(j - (rows - 1) / 2) / (rows / 2), odd = Math.abs(Math.sin(i * 12.9898 + j * 78.233) * 43758.5453 % 1)
-    const flow = c.belt.moves ? Math.max(0, Math.sin(i * .33 - t * 2.1 + Math.sin(j * 1.7) * .9)) ** 3 * mid : 0, pile = x < jam ? Math.max(0, 1 - (jam - x) / w * 4.2) * (.62 + .38 * odd) * (.55 + .45 * mid) * gate : 0
-    const v = Math.min(1, flow * (x > jam ? 1 - gate * .93 : 1 - gate * .35) + pile)
-    g.fillStyle = v > .06 ? `rgba(${c.belt.isCall && pile > flow ? '141,150,255' : '237,237,242'},${.25 + v * .75})` : '#2b2b31'; g.beginPath(); g.arc(x, y, .8 + v * 3.1, 0, 7); g.fill()
-  }
+// The bridge shows the first thing that does not fit, or that everything does.
+const bridge = teams => {
+  const all = teams.flatMap(a => cards(a).map(c => ({ a, c }))).filter(({ c }) => c.part === 'fitting'), it = all.find(({ c }) => c.call) ?? all[0]
+  if (!it) return { fit: 1, mode: 0, tags: teams.length ? [{ at: [-2.6, 5.75, 0], title: 'Your work' }, { at: [3.2, 5.85, 0], title: 'main' }] : [] }
+  const { a, c } = it, [who, isMain] = c.key === 'main' ? [null, true] : c.key.endsWith(' main') ? [c.key.slice(0, -5), true] : [c.key.replace(/^mate /, ''), false], name = d => { const p = a.people?.find(p => p.device === d); return p ? label(a, p) : a.branches?.find(b => b.branch === d)?.who ?? 'A teammate' }
+  return { fit: 0, call: c.call ? 1 : 0, mode: isMain ? 0 : 1, tags: [{ at: [-2.6, 5.75, 0], title: isMain && who ? name(who) : 'You', call: c.call }, { at: [isMain ? 3.2 : 2.6, isMain ? 5.6 : 5.75, 0], title: isMain ? 'main' : name(who) }] }
 }
 const STATIONS = [['making', 'Making', 'Agents at work', 'Nobody is working'], ['fitting', 'Fitting', 'Joining with everyone else’s', 'Nothing to fit'], ['ready', 'Ready', 'You merge it', 'Nothing waiting']]
 const drawFloor = (a, all) => {
-  const at = part => all.filter(c => c.part === part), stuck = at('fitting'), wide = stuck.length ? '1fr 1.6fr 1fr .95fr' : at('ready').length ? '1fr .7fr 1.3fr 1fr' : '1.3fr .8fr .8fr 1fr', landed = (a.main?.landed ?? []).slice(0, 5)
-  const belt = el('canvas', { className: 'belt', belt: { root: rootOf(a), shut: stuck.some(c => c.call) ? 1 : stuck.length ? .45 : 0, isCall: stuck.some(c => c.call), moves: all.length > 0 } }); belt.setAttribute('aria-hidden', 'true')
+  const at = part => all.filter(c => c.part === part), wide = at('fitting').length ? '1fr 1.6fr 1fr .95fr' : at('ready').length ? '1fr .7fr 1.3fr 1fr' : '1.3fr .8fr .8fr 1fr', landed = (a.main?.landed ?? []).slice(0, 5)
   const card = c => { const n = el('article', { className: `card ${c.call ? 'call' : ''}` }, ...c.kids); n.style.viewTransitionName = 'c' + [...`${rootOf(a)} ${c.key}`].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7); return n }
   const floor = el('div', { className: 'floor' }, ...STATIONS.map(([part, title, about, none]) => { const own = at(part); return el('section', { className: `station ${own.length ? '' : 'bare'} ${own.some(c => c.call) ? 'first' : ''}` }, el('h2', { textContent: title }), el('p', { className: 'small', textContent: own.length ? about : none }), ...own.map(card)) }),
     el('section', { className: `station ${landed.length ? '' : 'bare'}` }, el('h2', { textContent: 'In main' }), el('p', { className: 'small', textContent: landed.length ? 'Done' : 'Nothing lately' }), ...landed.map(l => el('div', { className: 'landed' }, el('p', { textContent: l.title }), el('p', { className: 'small', textContent: ago(l.at * 1000) === 'now' ? 'Just now' : `${ago(l.at * 1000)} ago` })))))
   floor.style.setProperty('--cols', wide)
-  return el('div', { className: 'line' }, belt, floor)
+  return el('div', { className: 'line' }, floor)
 }
 const kind = a => a.ask || a.status === 'waiting' ? 'ask' : a.status === 'busy' ? 'busy' : 'idle'
-const last = (a, role) => a.items.findLast(i => i.role === role)?.text.split('\n')[0]
+// Claude Code writes this itself when a conversation gets long. Nobody asked for it.
+const isNote = i => i.role === 'you' && /^This session is being continued from a previous conversation/.test(i.text)
+const last = (a, role) => a.items.findLast(i => i.role === role && !isNote(i))?.text.split('\n')[0]
 // Where an idle agent left off: what it asks, or else how its last answer starts.
 const left = a => {
   const lines = a.items.findLast(i => i.role === 'claude')?.text.split('\n').map(l => l.replace(/[*`]|^\s*(#+|>|[-•])\s/g, '').trim()).filter(l => /[a-z]/i.test(l))
@@ -674,48 +784,72 @@ const blocks = (lines, out) => {
   return out
 }
 const words = text => blocks(text.split('\n'), el('div', { className: 'said' }))
-// A long paste is folded, so it doesn't bury the conversation.
+// What you asked becomes the heading of what follows. A long paste is folded
+// below its first line, so it doesn't bury the conversation.
 const unfolded = new Set()
-const typed = text => {
-  const said = el('div', { className: 'you', textContent: text })
-  if (text.length < 900 && text.split('\n').length < 14) return el('div', { className: 'row' }, said)
+const typed = (text, cls = '') => {
+  const lines = text.trim().split('\n'), isShort = lines[0].length <= 140, title = isShort ? lines[0] : '', rest = isShort ? lines.slice(1).join('\n').trim() : text.trim()
+  const out = el('div', { className: `asked ${cls}` }, title ? el('h2', { className: title.length < 16 ? 'brief' : '', textContent: title }) : null); if (!rest) return out
+  const said = el('div', { className: 'rest', textContent: rest }); out.append(said)
+  if (rest.length < 900 && rest.split('\n').length < 12) return out
   const more = el('button', { className: 'link' }), fit = () => { const all = unfolded.has(text); said.classList.toggle('long', !all); more.textContent = all ? 'Show less' : 'Show all'; more.setAttribute('aria-expanded', all) }
   more.onclick = () => { unfolded.delete(text) || unfolded.add(text); fit() }
-  fit(); return el('div', { className: 'row fold' }, said, more)
+  fit(); out.append(more); return out
 }
-const steps = (text, list, key) => {
-  const [label] = text.split('\n'), more = list.length > 1 ? `, and ${list.length - 1} more` : ''
-  const d = el('details', {}, el('summary', {}, did(text), el('span', { textContent: label + more })), el('ul', {}, ...list.map(t => { const [what, how] = t.split('\n'); return el('li', {}, how ? el('span', { textContent: what }) : null, el('code', { textContent: how ?? what })) })))
-  d.dataset.key = key; return d
+const DID = { Ran: 'run', Read: 'read', Edited: 'edit', Wrote: 'edit', Searched: 'search', Told: 'told', doom: 'told' }
+const deed = text => DID[text.split('\n').at(-1).split(' ')[0]] ?? 'use'
+// One column for each step: tall where a file changed, low where one was read.
+const TALL = { edit: 8, run: 5, told: 4, use: 4, search: 3, read: 2 }
+const paintWork = c => {
+  const w = c.clientWidth, h = c.clientHeight, sharp = Math.min(devicePixelRatio || 1, 2); if (!w || !h || (c.width === Math.round(w * sharp) && c.height === Math.round(h * sharp))) return
+  c.width = Math.round(w * sharp); c.height = Math.round(h * sharp)
+  const g = c.getContext('2d'), size = 5, all = Math.floor(w / size), list = c.work.slice(-Math.floor(all / 3)), wide = Math.max(3, Math.min(9, Math.floor(all / list.length))), rows = Math.floor(h / size); g.scale(sharp, sharp)
+  for (let i = 0; i < all; i++) for (let j = 0; j < rows; j++) {
+    const kind = list[Math.floor(i / wide)], gap = i % wide === wide - 1, isOn = kind && !gap && j < TALL[kind]; if (!isOn && j) continue
+    g.fillStyle = !isOn ? '#33333a' : kind === 'edit' ? '#f0f0f4' : kind === 'run' ? '#a9a9b3' : '#6c6c77'
+    g.beginPath(); g.arc(i * size + size / 2, h - j * size - size / 2, size * .38, 0, 7); g.fill()
+  }
+}
+const steps = (list, key, fixed) => {
+  const by = k => list.filter(t => deed(t) === k), name = t => t.split('\n').at(-1).replace(/^\w+ /, ''), count = k => new Set(by(k).map(name)).size
+  const edits = new Map(); for (const t of by('edit')) edits.set(name(t), (edits.get(name(t)) ?? 0) + 1)
+  const other = list.length - ['read', 'edit', 'run', 'search'].reduce((n, k) => n + by(k).length, 0)
+  const said = [count('read') && `read ${some(count('read'), 'file')}`, by('search').length && `searched ${by('search').length === 1 ? 'once' : by('search').length + ' times'}`, edits.size && `changed ${some(edits.size, 'file')}`, by('run').length && `ran ${some(by('run').length, 'command')}`, other && `${some(other, 'other step')}`].filter(Boolean).join(', ')
+  const label = fixed ?? (list.length === 1 ? list[0].split('\n')[0] : said[0].toUpperCase() + said.slice(1)), files = [...edits].sort((x, y) => y[1] - x[1])
+  const d = el('details', {}, el('summary', {}, list.length > 1 ? null : did(list[0]), el('span', { textContent: label })), el('ul', {}, ...list.map(t => { const [what, how] = t.split('\n'); return el('li', {}, how ? el('span', { textContent: what }) : null, el('code', { textContent: how ?? what })) })))
+  d.dataset.key = key; if (list.length < 3) return d
+  const chart = el('canvas', { work: list.map(deed) }); chart.setAttribute('aria-hidden', 'true')
+  return el('div', { className: 'work' }, chart, d, files.length ? el('div', { className: 'changed' }, ...files.slice(0, 5).flatMap(([f, n]) => { const bar = el('i'); bar.style.setProperty('--n', Math.min(n, 30)); return [el('code', { title: f, textContent: f }), bar, el('span', { className: 'small', textContent: some(n, 'edit') })] }), ...(files.length > 5 ? [el('span', { className: 'small', textContent: `and ${files.length - 5} more` })] : [])) : null)
 }
 
 const unanswered = () => [...(own?.memory ?? []), ...shared().flatMap(a => a.memory ?? [])].filter(m => m.state === 'yours').length
-const forms = q => { entered = performance.now(); wake(1400); const n = $(q); n.classList.remove('forms'); void n.offsetWidth; n.classList.add('forms'); n.onanimationend = e => { if (e.target === n) n.classList.remove('forms') } }
-const show = name => { if (view !== name) forms('#board'); view = name; app.classList.add('reading'); draw() }
-const link = (name, icon, title, more = '', isCall = false) => {
-  const b = el('button', { className: 'team-link', onclick: () => show(name) }, dots(icon, 22), el('span', { className: 'name', textContent: title }), more ? el('span', { className: isCall ? 'count need' : 'small', textContent: more }) : null)
+const arrives = q => { entered = performance.now(); wake(1400); const n = $(q); if (still) return; n.classList.remove('arrives'); void n.offsetWidth; n.classList.add('arrives') }
+const show = name => { if (view !== name) { arrives('#board'); $('#board').scrollTop = 0 } view = name; draw() }
+// The top of a page: a headline, one line on it, at most one thing to press,
+// and a picture of the same.
+const stage = (cls, title, text, press, name, state, isCall) => {
+  const n = $('#stage'); n.className = `stage ${cls} ${isCall ? 'calls' : ''}`
+  once('stage', [cls, title, text, press?.[0]], () => $('#stage .over').replaceChildren(el('h1', { textContent: title.replace(/\.$/, '') }), text ? el('p', { textContent: text }) : '', press ? el('button', { className: 'go', textContent: press[0], onclick: () => $('#stage .over').press() }) : ''))
+  $('#stage .over').press = press?.[1]; picture($('#stage .view'), name, state)
+}
+const link = (name, title, more = 0) => {
+  const b = el('button', { className: 'page', onclick: () => show(name) }, title, more ? el('span', { className: 'need', textContent: more, ariaLabel: `${more} for you` }) : null)
   b.setAttribute('aria-current', view === name); return b
 }
+const WORDS = { ask: 'Waiting for you', busy: 'Working', idle: 'Resting' }
 const drawList = () => {
   const open = unanswered(), need = agents.filter(a => kind(a) === 'ask').length + open + calls()
   document.title = need ? `(${need}) doom` : 'doom'
-  const groups = [['ask', 'Needs you'], ['busy', 'Working'], ['idle', 'Ready']]
-  const twins = a => agents.some(b => b.project === a.project && b.branch !== a.branch)
-  once('list', [!agents.length, chosen, view, open, calls(), callers(), floors().length, own?.memory.length, crowd(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
-    const held = document.activeElement?.dataset?.id
-    $('nav').replaceChildren(
-      el('div', { className: 'brand name' }, dots('doom', 32), 'doom', el('span', need ? { className: 'count need', textContent: `${need} need${need > 1 ? '' : 's'} you` } : { className: 'count', textContent: agents.some(a => kind(a) === 'busy') ? `${agents.filter(a => kind(a) === 'busy').length} working` : 'All quiet' })),
-      agents.length ? link('today', 'day', 'Today') : '', link('new', 'use', 'New agent'), agents.length ? link('team', 'team', 'Factory', calls() ? calls() === callers() ? `${callers()} to let in` : `${calls()} need${calls() > 1 ? '' : 's'} you` : crowd(), calls()) : '',
-      link('memory', 'told', 'Memory', open ? `${open} to answer` : '', open),
-      ...groups.flatMap(([k, name]) => {
-        const some = inOrder().filter(a => kind(a) === k)
-        return some.length ? [el('div', { className: 'group', textContent: name }), ...some.map(a => {
-          const b = el('button', { className: `agent ${k}`, onclick: () => choose(a.id, true) }, dots(k, 32, a.id),
-            el('b', { className: 'name', textContent: a.project + (twins(a) && a.branch ? `, ${a.branch}` : '') }), el('time', { textContent: ago(a.at) }), el('p', { textContent: doing(a) }))
-          b.dataset.id = a.id; b.setAttribute('aria-current', !view && a.id === chosen); return b
-        })] : []
-      }))
-    if (held) $(`nav [data-id="${CSS.escape(held)}"]`)?.focus()
+  const twins = a => agents.some(b => b !== a && b.project === a.project)
+  once('list', [!agents.length, chosen, view, open, calls(), agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a)])], () => {
+    const held = document.activeElement?.dataset?.id, far = $('.agents')?.scrollLeft ?? 0
+    $('nav').replaceChildren(el('div', { className: 'logo', textContent: 'doom' }), ...(agents.length ? [link('today', 'Today'), link('team', 'Factory', calls())] : []), link('memory', 'Memory', open), link('new', el('span', {}, 'New', el('span', { className: 'wide', textContent: ' agent' }))),
+      el('div', { className: 'agents', role: 'group', ariaLabel: 'Your agents' }, ...inOrder().map(a => {
+        const k = kind(a), b = el('button', { className: `agent ${k}`, title: `${WORDS[k]}. ${doing(a)}`, onclick: () => choose(a.id, true) }, dots(k, 20, a.id), el('span', { className: 'name cut', textContent: a.project + (twins(a) && a.branch ? `, ${a.branch}` : '') }))
+        b.dataset.id = a.id; b.setAttribute('aria-current', !view && a.id === chosen); b.setAttribute('aria-label', `${a.project}. ${WORDS[k]}`); return b
+      })))
+    $('.agents').scrollLeft = far
+    if (held) $(`nav [data-id="${CSS.escape(held)}"]`)?.focus(); else if (!view) $('.agent[aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   })
 }
 
@@ -748,55 +882,65 @@ const memos = (key, title, about, list, hint, add, tell, more) => {
     } }, input, el('button', { className: 'plain', textContent: add[0] })), more)
 }
 const drawMemory = () => {
-  $('header h1').textContent = 'Memory'; $('header p').textContent = 'What Claude knows before it starts'
+  const open = unanswered(), decided = [...(own?.memory ?? []), ...shared().flatMap(a => a.memory ?? [])].filter(m => m.state === 'agreed').length
+  stage('memory-stage', open ? open === 1 ? 'One rule needs your answer.' : `${number(open)} rules need your answer.` : 'What Claude already knows.', open ? 'It is the blue card below. Every book is something that was decided.' : decided ? `${some(decided, 'note')}, used before your agents start.` : 'Nothing yet. Claude adds to this as it learns how you work.', null, 'library', { mode: open ? 1 : 0 })
   if (document.activeElement?.matches('#board input') && document.activeElement.value) return
   once('board', ['memory', own, shared().map(a => [a.root, a.memory])], () => {
     const held = document.activeElement?.dataset?.key, mine = (act_, what) => act(() => call('/api/own', { act: act_, what })), list = own?.memory ?? []
-    $('#board').replaceChildren(
+    $('#sheet').replaceChildren(...[
       memos('me', 'Only you', 'Used in all your projects. Never sent to teammates. Claude adds to this by itself.', list.filter(m => m.scope === 'me'), 'Something your own Claude should know', ['Save', 'note'], mine),
       own?.connected
         ? memos('all', 'Every project', 'Shared with everyone who is connected. One other yes is enough.', list.filter(m => m.scope === 'everywhere'), 'Something to follow in every project', ['Propose', 'remember'], mine, el('button', { className: 'link', style: 'margin-top:12px', textContent: 'Disconnect', onclick: () => mine('disconnect', '') }))
         : memos('connect', 'Every project', 'To share decisions across projects, connect a private Git repository your team can all reach. Anyone who can read it sees your name and the decisions. No code goes there.', [], 'git@github.com:your-team/decisions.git', ['Connect', 'connect'], mine),
-      ...shared().map(a => memos(a.root, a.project, 'Shared with this project’s team. One other yes is enough.', a.memory ?? [], 'Something to follow in this project', ['Propose', 'remember'], (act_, what) => act(() => call('/api/memory', { id: a.id, act: act_, what })))))
+      ...shared().map(a => memos(a.root, a.project, 'Shared with this project’s team. One other yes is enough.', a.memory ?? [], 'Something to follow in this project', ['Propose', 'remember'], (act_, what) => act(() => call('/api/memory', { id: a.id, act: act_, what }))))].sort((x, y) => !!y.querySelector('.yours') - !!x.querySelector('.yours')))
     if (held) $(`#board [data-key="${CSS.escape(held)}"]`)?.focus()
   })
 }
 // Starts a session that needs no terminal. Claude Code keeps it running.
 const drawNew = () => {
-  $('header h1').textContent = 'New agent'; $('header p').textContent = 'Starts right away, without a terminal'
+  const light = isOn => stage('mid new-stage', 'What should the new agent do?', '', null, 'plot', { houses: [[0, ground(0, 1.5) + .42, 1.5, isOn ? 1 : 0]] })
+  light(!!$('#task')?.value.trim())
   if (!projects) { projects = []; call('/api/projects', {}).then(r => { projects = r.projects; drawn.board = null; draw() }).catch(() => {}) }
   once('board', ['new', projects, start], () => {
     const pick_ = el('select', { id: 'where' }, ...projects.map(p => el('option', { value: p.path, textContent: `${p.name}   ${short(p.path)}` })))
-    const task = el('textarea', { id: 'task', rows: 3, placeholder: 'Add a refund button to the order page' }), go = el('button', { className: 'solid', textContent: 'Start agent', disabled: true }), busy = el('p', { className: 'small' })
+    const task = el('textarea', { id: 'task', value: $('#task')?.value ?? '', rows: 3, ariaLabel: 'What should the new agent do?', placeholder: 'Add a refund button to the order page' }), go = el('button', { className: 'solid', textContent: 'Start agent', disabled: true }), busy = el('p', { className: 'small' })
     const here = agents.find(a => a.id === chosen)
     if (here && projects.some(p => p.path === (here.root ?? here.path))) pick_.value = here.root ?? here.path
     const check = () => {
       go.disabled = !task.value.trim() || !pick_.value
       busy.textContent = agents.some(a => a.path === pick_.value || a.root === pick_.value) ? 'Another agent is open in this project. Both would edit the same files.' : ''
     }
-    task.oninput = pick_.onchange = check; check()
+    task.oninput = pick_.onchange = () => { check(); light(!!task.value.trim()) }; check()
     task.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.target.form.requestSubmit() } }
     pick_.ariaLabel = 'Project'
-    $('#board').replaceChildren(el('div', { className: 'new' }, el('div', {}, el('label', { htmlFor: 'task', textContent: 'What should the new agent do?' }),
+    $('#sheet').replaceChildren(el('div', { className: 'new' },
       el('form', { onsubmit: async e => {
-        e.preventDefault(); go.disabled = true; go.textContent = 'Starting'
+        e.preventDefault(); go.disabled = true; go.textContent = 'Starting'; wave(go)
         if (await act(async () => { expected = (await call('/api/start', { path: pick_.value, task: task.value })).id })) task.value = ''
         go.textContent = expected ? 'Waiting for it to appear' : 'Start agent'; if (!expected) check()
       } }, task, el('div', { className: 'bar' }, pick_, go)), busy,
       el('p', { className: 'small', textContent: 'It asks you here before doing anything your Claude settings don’t allow. It uses your Claude limits.' }),
-      el('details', {}, el('summary', { textContent: 'Is a project missing?' }), el('p', { className: 'small', textContent: 'Only folders you have told Claude Code you trust are listed. Open yours once in a terminal with this:' }), el('pre', { textContent: start }))), dither('rim', 7, '#c9c9d1')))
+      el('details', {}, el('summary', { textContent: 'Is a project missing?' }), el('p', { className: 'small', textContent: 'Only folders you have told Claude Code you trust are listed. Open yours once in a terminal with this:' }), el('pre', { textContent: start }))))
     if (matchMedia('(min-width: 721px)').matches) task.focus()
   })
 }
 const clock = step => new Date(step * 600000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+// Where the houses stand, for one agent or for eight. Each keeps its place
+// whatever it does, so you learn where to look.
+const plots = n => { const front = n < 5 ? n : Math.ceil(n / 2), apart = 4.1; return Array.from({ length: n }, (_, i) => i < front ? [(i - (front - 1) / 2) * apart, [1.5, 3.2, 1.2, 3][i % 4]] : [(i - front - (n - front - 1) / 2) * 6.3 + (n % 2 ? 0 : 3.1), 8.6]) }
+const LIT = { idle: 0, busy: 1, ask: 2 }
+const number = n => ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][n] ?? n
 const drawToday = () => {
-  const now = stepNow(), busy = agents.filter(a => kind(a) === 'busy').length, need = agents.filter(a => kind(a) === 'ask'), steps = Object.entries(day).map(([at, who]) => [+at, who])
-  $('header h1').textContent = 'Today'; $('header p').textContent = 'What your agents have been doing'
-  once('board', ['today', now, day, crowd(), shared().length, agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
-    const held = document.activeElement?.closest('#board') && document.activeElement.dataset.key
-    const one = (n, text, onclick, isCall) => el(onclick ? 'button' : 'div', { className: `sum-one ${isCall ? 'call' : ''}`, onclick: onclick ?? null }, figure(n, text.split(' ')[0].replace(/s$/, '')), el('span', { ariaLabel: `${n} ${text}`, textContent: text }))
+  const now = stepNow(), order = inOrder(), need = order.filter(a => kind(a) === 'ask'), busy = order.filter(a => kind(a) === 'busy'), steps = Object.entries(day).map(([at, who]) => [+at, who]), here = order.slice(0, 8).sort((x, y) => x.id.localeCompare(y.id)), at = plots(here.length), held_ = calls(), open = unanswered()
+  const [title, text, press] = need.length ? [need.length === 1 ? 'One light is on for you.' : `${number(need.length)} lights are on for you.`, `${need[0].project} ${doing(need[0]).replace(/^Wants to: /, 'wants to ').replace(/^Waiting/, 'is waiting')}.`, [`Go to ${need[0].project}`, () => choose(need[0].id, true)]]
+    : held_ ? [held_ === 1 ? 'One thing needs you.' : `${number(held_)} things need you.`, 'It is about fitting work together. Your agents carry on meanwhile.', ['Open the factory', () => show('team')]]
+    : open ? [open === 1 ? 'One rule needs your answer.' : `${number(open)} rules need your answer.`, 'A teammate suggested something for everyone to follow.', ['Open memory', () => show('memory')]]
+    : busy.length ? [busy.length === 1 ? 'One agent is working.' : `${number(busy.length)} agents are working.`, 'Nothing needs you now.'] : ['All quiet.', 'Nobody is working, and nothing needs you.', ['Start a new agent', () => show('new')]]
+  stage('today', title, text, press, 'today', { houses: here.map((a, i) => [at[i][0], ground(...at[i]) + .42, at[i][1], LIT[kind(a)]]), tags: here.map((a, i) => ({ id: a.id, at: [at[i][0], ground(...at[i]) + (at[i][1] > 8 ? 3.7 : 2.3), at[i][1]], title: a.project, sub: WORDS[kind(a)], call: kind(a) === 'ask', open: () => choose(a.id, true) })) }, need.length + held_ + open > 0)
+  once('board', ['today', now, day, agents.map(a => [a.id, a.project, a.branch, kind(a), doing(a), ago(a.at)])], () => {
+    const held = document.activeElement?.closest('#sheet') && document.activeElement.dataset.key
     const all = el('canvas', { className: 'day', steps: new Map(steps.map(([at, who]) => { const l = Object.values(who); return [at, [l.length, l.filter(x => x > 1).length]] })) })
-    const usual = steps.length ? 'The last 12 hours. A column is ten minutes.' : 'Dots appear here as your agents work.', said = el('p', { className: 'at small', textContent: usual })
+    const usual = steps.length ? 'The last 12 hours. A column is ten minutes, and blue is time spent waiting for you.' : 'The last 12 hours. Dots appear here as your agents work.', said = el('p', { className: 'at small', textContent: usual })
     const name = id => agents.find(a => a.id === id)?.project ?? 'a closed agent'
     all.onpointermove = e => {
       const i = Math.max(0, Math.min(STEPS - 1, Math.floor(e.offsetX / all.clientWidth * STEPS))), at = now - STEPS + 1 + i, who = Object.entries(day[at] ?? {}), list = min => [...new Set(who.filter(([, l]) => l === min).map(([id]) => name(id)))].join(', ')
@@ -805,25 +949,23 @@ const drawToday = () => {
     }
     all.onpointerleave = () => { all.over = null; said.textContent = usual; paintDay(all) }
     all.setAttribute('role', 'img'); all.setAttribute('aria-label', `Agents at work in the last 12 hours: ${steps.length * 10} minutes with at least one working`)
-    const world = Object.assign(dither('world', 4, '#9c9ca6'), { className: 'world', lights: agents.map(a => ({ id: a.id, kind: kind(a) })), title: 'A light for each agent' })
-    world.onclick = e => { const near = lights(world).filter(l => l.front > .05).map(l => ({ ...l, far: Math.hypot(l.x - e.offsetX, l.y - e.offsetY) })).sort((x, y) => x.far - y.far)[0]; if (near?.far < 34) choose(near.id, true) }
-    $('#board').replaceChildren(
-      el('div', { className: 'sum' }, one(busy, busy === 1 ? 'agent working' : 'agents working'), one(need.length, need.length === 1 ? 'needs you' : 'need you', need.length ? () => choose(need[0].id, true) : null, need.length), one(agents.length - busy - need.length, 'ready for work'), world),
-      said, all, el('div', { className: 'hours small', ariaHidden: 'true' }, ...[71, 54, 36, 18].map(back => el('span', { textContent: clock(now - back) })), el('span', { textContent: 'now' })),
-      el('div', { className: 'lanes' }, ...inOrder().map(a => {
-        const b = el('button', { className: `lane ${kind(a)}`, onclick: () => choose(a.id, true) }, dots(kind(a), 32), el('div', {}, el('div', { className: 'name cut', textContent: a.project }), el('div', { className: 'small cut', textContent: doing(a) })),
-          el('canvas', { steps: new Map(steps.filter(([, who]) => who[a.id]).map(([at, who]) => [at, [1, who[a.id] > 1 ? 1 : 0]])), ariaHidden: 'true' }), el('time', { textContent: ago(a.at) }))
+    $('#sheet').replaceChildren(
+      el('div', { className: 'list' }, ...order.map(a => {
+        const b = el('button', { className: `it ${kind(a)}`, onclick: () => choose(a.id, true) }, el('div', {}, el('span', { className: 'name cut', textContent: a.project + (a.branch && agents.some(b => b !== a && b.project === a.project) ? `, ${a.branch}` : '') }), el('time', { className: 'small', textContent: ago(a.at) })), el('span', { className: 'state', textContent: WORDS[kind(a)] }), el('p', { textContent: doing(a) }))
         b.dataset.key = a.id; return b
-      })))
-    if (held) $(`#board [data-key="${CSS.escape(held)}"]`)?.focus()
+      })),
+      said, all, el('div', { className: 'hours small', ariaHidden: 'true' }, ...[71, 54, 36, 18].map(back => el('span', { textContent: clock(now - back) })), el('span', { textContent: 'now' })))
+    if (held) $(`#sheet [data-key="${CSS.escape(held)}"]`)?.focus()
   })
 }
 // Everything a project's cards are made from.
 const facets = a => [a.id, a.project, a.me, a.people, a.main, a.branches, a.doing, a.touching, a.links, a.direct, a.todo, a.may_try]
 const headline = all => {
   const own = all.filter(c => c.call), fitting = all.filter(c => c.part === 'fitting'), making = all.filter(c => c.part === 'making').length
+  const wants = shared().flatMap(a => a.direct?.asking ?? [])
+  if (wants.length && !own.length) return [wants.length === 1 ? `${wants[0].who} wants to join your team.` : `${number(wants.length)} people want to join your team.`, 'Let them in only if you know them and the code matches.']
   if (!floors().length) return ['Nothing is on its way to main.', 'Work shows up here while an agent is busy, and always for projects you share with a team. To share one, type /doom invite in Claude Code there.']
-  if (own.length > 1) return [`${own.length} things need you.`, 'They are the blue cards.']
+  if (own.length + wants.length > 1) return [`${number(own.length + wants.length)} things need you.`, 'They are the blue cards.']
   if (own.length) return [own[0].say, making ? `${some(making, 'agent')} working meanwhile.` : 'Nothing changes in your files before you say so.']
   if (fitting.length) return [fitting[0].say, 'Nothing needs you now.']
   return ['Everything fits together.', making ? `${some(making, 'agent')} working. Nothing needs you now.` : 'Nobody is working and nothing needs you.']
@@ -831,16 +973,16 @@ const headline = all => {
 const parts = new Map()
 const drawTeam = () => {
   const teams = floors(), used = key => agents.filter(b => rootOf(b) === key).map(b => b.spent ?? { turns: 0, tokens: 0 })
-  $('header h1').textContent = 'Factory'; $('header p').textContent = 'Everyone’s work on its way to main'
+  const [say, more] = headline(teams.flatMap(cards)); stage('mid team', say, more, null, 'bridge', bridge(teams))
   if (editing && document.activeElement?.matches('#board input')) return
   once('board', ['team', editing, teams.map(facets), fits, agents.map(a => [a.id, a.status, last(a, 'you'), doing(a), used(rootOf(a))]), Math.floor(Date.now() / 60000)], () => {
-    const board = $('#board'), held = board.contains(document.activeElement) && document.activeElement.dataset.key, all = new Map(teams.map(a => [a, cards(a)]))
-    const [say, more] = headline([...all.values()].flat())
-    const made = [el('div', { className: 'say' }, el('h2', { textContent: say }), el('p', { textContent: more })), ...teams.flatMap(a => {
+    teams.sort((x, y) => cards(y).some(c => c.call) - cards(x).some(c => c.call) || !!y.people - !!x.people); const board = $('#sheet'), held = board.contains(document.activeElement) && document.activeElement.dataset.key, all = new Map(teams.map(a => [a, cards(a)]))
+    
+    const made = [...teams.flatMap(a => {
       const spent = used(rootOf(a)), turns = spent.reduce((n, s) => n + s.turns, 0), tokens = spent.reduce((n, s) => n + s.tokens, 0), cost = fits.filter(f => inside(rootOf(a), f.root)).reduce((n, f) => n + f.spent, 0)
       return [teams.length > 1 ? el('h2', { className: 'name', textContent: a.project }) : null,
         ...(a.direct?.asking ?? []).map(one => { const say = what => act(() => call('/api/memory', { id: a.id, act: what, what: one.code }))
-          return el('div', { className: 'memo yours', style: 'margin:18px 0 0' }, el('p', {}, el('span', { className: 'small', textContent: `Code ${one.code}. Check that it is the one they see.` }), `${one.who} asks to join this project’s team`),
+          return el('div', { className: 'memo yours', style: 'margin:18px 0 26px' }, el('p', {}, el('span', { className: 'small', textContent: `Code ${one.code}. Check that it is the one they see.` }), `${one.who} asks to join this project’s team`),
             el('button', { className: 'solid', textContent: 'Let them in', onclick: () => say('approve') }), el('button', { className: 'plain', textContent: 'Decline', onclick: () => say('remove') })) }),
         drawFloor(a, all.get(a)),
         a.people ? el('div', { className: 'one me' }, dots('idle', 32), el('span', {}, el('span', { className: 'name', textContent: 'What your team sees' }), el('br'), el('span', { className: 'small', textContent: `As ${a.me}` })), mine(a)) : null,
@@ -856,9 +998,9 @@ const drawTeam = () => {
 
 const drawAgent = a => {
   $('header h1').textContent = a.project
-  $('header p').textContent = [a.branch, short(a.path)].filter(Boolean).join(', ')
+  $('header p').textContent = `${WORDS[kind(a)]}. ${[a.branch, short(a.path)].filter(Boolean).join(', ')}`; $('header p').className = kind(a)
   $('#stop').hidden = a.status !== 'busy'; $('#close').hidden = !a.started || a.status === 'busy'
-  $('#mist').className = a.status === 'busy' && !a.ask ? 'on' : 'calm'
+  picture($('aside .view'), 'room', { mode: { ask: 0, busy: 1, idle: 2 }[kind(a)] })
   const waiting = sending.get(a.id)?.filter(t => !a.items.some(i => i.role === 'you' && i.text.includes(t))) ?? []
   sending.set(a.id, waiting)
   once('log', [a.id, a.items, a.status, !!a.ask, waiting], () => {
@@ -870,51 +1012,57 @@ const drawAgent = a => {
       const it = a.items[i]
       if (it.role === 'step') {
         const some = []; while (a.items[i]?.role === 'step') some.push(a.items[i++].text); i--
-        out.push(some.length === 1 ? steps(some[0], some, some[0]) : steps(some.at(-1), some, some[0]))
-      } else if (it.role === 'you') out.push(typed(it.text))
-      else if (it.role === 'doom') out.push(steps('doom told this agent about a teammate', [it.text], it.text.slice(0, 80)))
+        out.push(steps(some, some[0]))
+      } else if (isNote(it)) out.push(steps([`Claude summed up the conversation so far\n${it.text}`], it.text.slice(0, 80), 'Claude summed up the conversation so far'))
+      else if (it.role === 'you') out.push(typed(it.text))
+      else if (it.role === 'doom') out.push(steps([`doom told it\n${it.text}`], it.text.slice(0, 80), 'doom told this agent about a teammate'))
       else out.push(words(it.text))
     }
-    waiting.forEach(t => out.push(el('div', { className: 'row' }, el('div', { className: 'you going', textContent: t }))))
-    if (a.status === 'busy' && !a.ask) out.push(el('div', { className: 'live name' }, dots('busy', 32), 'Working'))
+    waiting.forEach(t => out.push(typed(t, 'going')))
+    if (a.status === 'busy' && !a.ask) out.push(el('div', { className: 'live name' }, dots('busy', 32), 'Working', el('span', { className: 'small', textContent: a.items.at(-1)?.role === 'step' ? doing(a) : '' })))
     if (!out.length) out.push(el('p', { className: 'live', textContent: 'Nothing here yet. Give this agent something to do.' }))
-    log.replaceChildren(...out); log.dataset.id = a.id
+    log.replaceChildren(...out); log.dataset.id = a.id; log.querySelectorAll('canvas').forEach(paintWork)
     log.querySelectorAll('details').forEach(d => { d.open = !isNew && open.has(d.dataset.key) })
     if (isLow) log.scrollTop = log.scrollHeight
   })
   once('ask', [a.id, a.ask, a.status === 'waiting' && a.waitingFor], () => {
-    const card = $('#ask'); card.hidden = !a.ask && a.status !== 'waiting'
+    const card = $('#ask'), log = $('#log'), wasLow = log.scrollHeight - log.scrollTop - log.clientHeight < 80; card.hidden = !a.ask && a.status !== 'waiting'
     if (a.ask) {
       const say = allow => act(() => call('/api/answer', { id: a.id, ask: a.ask.id, allow }))
       card.replaceChildren(dither('call', 6, '#6a75ff'), dots('ask', 56), el('h2', { className: 'name', textContent: a.ask.tool === 'Bash' ? 'Run this command?' : /Edit|Write/.test(a.ask.tool) ? 'Change this file?' : `Allow ${a.ask.tool}?` }),
         el('pre', { textContent: a.ask.detail }), el('div', { className: 'answers' },
           el('button', { className: 'solid', textContent: 'Allow once', onclick: () => say(true) }), el('button', { className: 'plain', textContent: 'Don’t allow', onclick: () => say(false) })))
     } else if (!card.hidden) card.replaceChildren(dither('call', 6, '#6a75ff'), dots('ask', 56), el('h2', { className: 'name', textContent: 'It has a question for you' }), el('p', { textContent: 'This one can only be answered in its terminal or the Claude app.' }))
+    if (wasLow) log.scrollTop = log.scrollHeight
   })
   box.placeholder = a.status === 'busy' ? 'Add something while it works' : 'What should it do?'
   // Beside a conversation: what doesn't fit yet, and what others are doing.
   const floor = floors().find(f => rootOf(f) === rootOf(a)), beside = () => cards(floor).filter(c => c.part === 'fitting' || !agents.some(b => b.id === c.key) && c.key !== 'main'), near = floor ? beside() : []
-  app.classList.toggle('team', !!near.length); app.classList.toggle('clashing', near.some(c => c.call)); $('aside').hidden = !near.length
-  once('team', [a.id, floor && facets(floor), fits], () => $('aside').replaceChildren(el('h2', { className: 'name', textContent: 'Around this' }), ...near.map(c => el('article', { className: `card ${c.call ? 'call' : ''}` }, ...c.kids)), el('button', { className: 'link', textContent: 'Open the factory', onclick: () => show('team') })))
+  $('#near').hidden = !near.length; $('#near').className = near.some(c => c.call) ? 'calls' : ''
+  once('team', [a.id, floor && facets(floor), fits], () => $('#near').replaceChildren(el('h2', { className: 'name', textContent: 'Around this' }), ...near.map(c => el('article', { className: `card ${c.call ? 'call' : ''}` }, ...c.kids)), el('button', { className: 'link', textContent: near.some(c => c.call) ? 'Something here needs you. Open the factory' : 'Open the factory', onclick: () => show('team') })))
 }
 
 const draw = () => {
-  app.hidden = false; $('#empty').hidden = true
+  app.hidden = false; $('#empty').hidden = true; agentsSeen = true
   const born = expected && agents.find(a => a.id.startsWith(expected))
   if (born) { expected = null; drawn.board = null; choose(born.id, false); if (view === 'new') view = '' }
   if (!agents.some(a => a.id === chosen)) choose((agents.find(a => kind(a) === 'ask') ?? agents[0])?.id ?? null, false)
   if (view !== 'new' && view !== 'memory' && !agents.length) view = agents.length ? '' : 'new'
-  app.classList.toggle('board', !!view); if (view) { $('#stop').hidden = $('#close').hidden = true; $('#mist').className = '' } drawList()
+  app.classList.toggle('board', !!view); if (view) { $('#stop').hidden = $('#close').hidden = true } drawList()
   view ? { today: drawToday, team: drawTeam, memory: drawMemory, new: drawNew }[view]() : drawAgent(agents.find(a => a.id === chosen)); paintAll()
 }
 const fit = () => { $('#send').disabled = !box.value.trim() }
 const choose = (id, isRead) => {
-  if (isRead && (view || id !== chosen)) forms('#log')
+  if (isRead && (view || id !== chosen)) arrives('#log')
   if (isRead) view = ''
   if (chosen) drafts.set(chosen, box.value)
   if (id !== chosen) { chosen = id; box.value = drafts.get(id) ?? ''; $('#oops').hidden = true; fit() }
-  if (isRead) { app.classList.add('reading'); draw(); if (matchMedia('(min-width: 721px)').matches) box.focus() }
+  if (isRead) { draw(); if (matchMedia('(min-width: 721px)').matches) box.focus() }
 }
+// At the end of a conversation you stay at the end, also when a question takes up room below it.
+let isLow = true
+$('#log').addEventListener('scroll', e => { const l = e.target; isLow = l.scrollHeight - l.scrollTop - l.clientHeight < 80 })
+new ResizeObserver(() => { if (isLow) $('#log').scrollTop = 1e9 }).observe($('#log'))
 let fading
 const act = async what => { $('#oops').hidden = true; clearTimeout(fading); try { await what() } catch (e) { $('#oops').textContent = `Not done: ${e.message}`; $('#oops').hidden = false; fading = setTimeout(() => { $('#oops').hidden = true }, 9000); return false } return true }
 const send = async text => {
@@ -927,7 +1075,6 @@ box.oninput = fit
 box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); box.form.requestSubmit() } if (e.key === 'Escape') box.blur() }
 $('#stop').onclick = () => act(() => call('/api/stop', { id: chosen }))
 $('#close').onclick = () => act(() => call('/api/close', { id: chosen }))
-$('#back').onclick = () => app.classList.remove('reading')
 const probe = document.body.appendChild(el('div', { style: 'position: absolute; visibility: hidden; width: 50px; height: 50px; overflow: scroll' }))
 document.documentElement.classList.toggle('bars', probe.offsetWidth > probe.clientWidth)
 probe.remove()
@@ -966,7 +1113,8 @@ const closed = (title, text) => { agents = []; chosen = null; drawn = {}; app.hi
     }
   }
 })()
-$('#send').append(dots('send')); $('#stop').prepend(dots('stop', 14)); $('#back').prepend(dots('back', 14))
+$('#send').append(dots('send')); $('#stop').prepend(dots('stop', 14));
+begin()
 setInterval(() => agents.length && (view === 'today' ? draw() : drawList()), 30000)
 fit()
 </script>
