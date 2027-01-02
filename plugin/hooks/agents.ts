@@ -246,14 +246,16 @@ async function noteTask($: EngineInterface, text: string) {
   if (/^\s*[</]/.test(text) || /^My work (clashes|and .* need fitting)/.test(text)) {
     return
   }
-  if (await read($, team)) {
-    await $.process.run([
-      program($.plugin.root),
-      'doing',
-      '--typed',
-      '--',
-      text.slice(0, MOST_TEXT),
-    ])
+  // A session can open with its first task, before the team is known here. The
+  // program knows, and keeps nothing when this project has no team.
+  const ran = await $.process.run([
+    program($.plugin.root),
+    'doing',
+    '--typed',
+    '--',
+    text.slice(0, MOST_TEXT),
+  ])
+  if (ran.exitCode === 0) {
     await syncTeam($, true)
   }
 }

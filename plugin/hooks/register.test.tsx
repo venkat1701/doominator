@@ -565,6 +565,16 @@ test('a task is shared, but not what doominator wrote, and its turns are counted
   expect(got[0]?.body.spent).toEqual({ turns: 1, tokens: 12 })
 })
 
+test('a task given before the first sync is done is shared too', async ($, on) => {
+  const ran = machine(on, [], [], [], undefined)
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+  // Nothing is known about the team yet, as when `claude "a task"` opens.
+  await $.turn.start({ text: 'Round every total down', turnId: 't' } as any)
+  const task = () => ran.find(argv => argv[1] === 'doing')
+  await settled(() => !!task())
+  expect(task()?.slice(1)).toEqual(['doing', '--typed', '--', 'Round every total down'])
+})
+
 test('news from teammates reaches the page while this agent is idle', async ($, on) => {
   const team = TEAM('adapt', 'clear')
   const known = { now: { ...team, people: [], todo: [] } as unknown }
