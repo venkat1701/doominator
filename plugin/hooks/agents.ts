@@ -361,7 +361,7 @@ const items = (messages: readonly SessionMessage[]): Item[] =>
     .slice(-MOST_ITEMS)
 
 async function report($: EngineInterface) {
-  if (!isLinked) {
+  if (!isLinked || isEnded) {
     return
   }
   const cwd = await $.session.cwd()
@@ -523,10 +523,11 @@ export const connectPage: Register = on => {
   })
 
   // Raised only when Claude Code would ask the person. The terminal still
-  // shows its own question; whichever is answered first counts.
+  // shows its own question; whichever is answered first counts. A `claude -p`
+  // run shows none and refuses by itself, so waiting here would hang it.
   on('classic.PermissionRequest', async ($, e, next) => {
     const said = await next(e)
-    if (said.decision || !isLinked) {
+    if (said.decision || !isLinked || (await $.session.surfaces()).length === 0) {
       return said
     }
     const input = (e.tool_input ?? {}) as Record<string, unknown>

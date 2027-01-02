@@ -140,6 +140,20 @@ fn a_session_appears_takes_orders_and_leaves() {
 }
 
 #[test]
+fn a_session_that_leaves_is_not_kept_waiting() {
+    let ui = ui();
+    ui.session("/report", &json!({ "id": "a", "status": "idle" }));
+    let began = std::time::Instant::now();
+    std::thread::scope(|all| {
+        let orders = all.spawn(|| ui.session("/orders", &json!({ "id": "a" })));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        ui.session("/bye", &json!({ "id": "a" }));
+        assert_eq!(orders.join().unwrap()["orders"], json!([]));
+    });
+    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+}
+
+#[test]
 fn the_day_is_still_there_when_the_page_opens_again() {
     let mut first = ui();
     first.session(
