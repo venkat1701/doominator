@@ -504,6 +504,24 @@ test('the page sees what an agent is doing and can give it work', async ($, on) 
   ])
 })
 
+test('a permission goes to the page only when someone is at the session', async ($, on) => {
+  const surfaces: string[] = []
+  machine(on, [], [])
+  const later = () => new Promise(done => setTimeout(() => done({ orders: [] }), 2000))
+  const got = page(on, { '/orders': [later], '/ask': [{ allow: true }] })
+  on('session.surfaces', () => ({ value: surfaces }))
+  on('classic.PermissionRequest', () => ({}))
+  await start($)
+  await settled(() => got.some(({ path }) => path === '/orders'))
+  const ask = () =>
+    ($ as any).classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'make' } })
+  // `claude -p` refuses by itself. Waiting for the page would hang it.
+  expect((await ask()).decision).toBe(undefined)
+  expect(got.some(({ path }) => path === '/ask')).toBe(false)
+  surfaces.push('terminal')
+  expect((await ask()).decision).toEqual({ behavior: 'allow' })
+})
+
 test('the page can put a choice to the person at another computer', async ($, on) => {
   const ran = machine(on, [], [])
   page(on, { '/orders': [{ orders: [{ kind: 'tell', to: 'Arjun', text: 'Combine both?' }] }] })

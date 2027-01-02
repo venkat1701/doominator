@@ -329,9 +329,12 @@ impl Hub {
                         self.touch(&mut state);
                     }
                 }
-                let orders = self.wait(|state| {
-                    let agent = state.agents.get_mut(&id)?;
-                    (!agent.orders.is_empty()).then(|| std::mem::take(&mut agent.orders))
+                let orders = self.wait(|state| match state.agents.get_mut(&id) {
+                    Some(agent) => {
+                        (!agent.orders.is_empty()).then(|| std::mem::take(&mut agent.orders))
+                    }
+                    // It said goodbye, and cannot close while this is open.
+                    None => Some(Vec::new()),
                 });
                 (200, json!({ "orders": orders.unwrap_or_default() }))
             }
@@ -355,7 +358,9 @@ impl Hub {
                     }
                 }
                 let found = self.wait(|state| {
-                    let agent = state.agents.get_mut(&id)?;
+                    let Some(agent) = state.agents.get_mut(&id) else {
+                        return Some(json!({ "over": true }));
+                    };
                     match &agent.ask {
                         Some(ask) if ask.ask["id"] == name => {
                             let allow = ask.answer?;
