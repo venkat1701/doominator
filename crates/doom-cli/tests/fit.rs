@@ -1,6 +1,6 @@
 //! Joining work in a separate copy. A script stands in for Claude Code here.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
@@ -490,6 +490,52 @@ fn after_two_tries_both_people_get_the_same_question() {
     assert_eq!(place.fit(lead)["stage"], "ready");
     place.sync(checker);
     assert_eq!(place.fit(checker)["stage"], "ready");
+}
+
+#[test]
+fn someone_who_waits_for_the_other_side_is_not_told_it_failed() {
+    let place = Place::new();
+    let (lead, checker) = two_people(&place);
+    place.claude("sleep 6; say 'QUESTION: 4 or 99?\\nOPTION: 4. As before\\nOPTION: 99. As asked'");
+    std::thread::scope(|all| {
+        all.spawn(|| go(&place, lead));
+        let all = || place.doom(checker, &["fit", "list"]);
+        for _ in 0..30 {
+            place.sync(lead);
+            place.sync(checker);
+            if all().contains("theirs:") {
+                break;
+            }
+        }
+        // As if the other side had been at it for a while.
+        let saved = place.at("home/.doominator/fits");
+        let saved = saved.join(place.id(checker)).join("state.json");
+        let mut fit: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+        fit["at"] = json!(fit["at"].as_i64().unwrap() - 60);
+        std::fs::write(&saved, fit.to_string()).unwrap();
+        assert_eq!(place.fit(checker)["stage"], "working");
+    });
+}
+
+#[test]
+fn both_people_can_use_what_they_chose_together() {
+    let place = Place::new();
+    let (lead, checker) = two_people(&place);
+    place.claude("say 'QUESTION: 4 or 99?\\nOPTION: 4. As before\\nOPTION: 99. As asked'");
+    go(&place, lead);
+    place.sync(checker);
+    place.doom(checker, &["fit", "choose", &place.id(checker), "0"]);
+    place.sync(lead);
+    place.doom(lead, &["fit", "choose", &place.id(lead), "0"]);
+    place.claude(&join_both(&place, "Joined."));
+    go(&place, lead);
+    place.sync(checker);
+    for who in [lead, checker] {
+        place.doom(who, &["fit", "use", &place.id(who)]);
+        assert_eq!(place.read(&format!("{who}/cart.py")), BOTH, "{who}");
+    }
+    place.doom(checker, &["fit", "undo", &place.id(checker)]);
+    assert_ne!(place.read(&format!("{checker}/cart.py")), BOTH);
 }
 
 #[test]

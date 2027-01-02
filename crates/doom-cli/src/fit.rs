@@ -292,7 +292,9 @@ pub fn all() -> Result<Vec<Fit>, Error> {
             std::fs::remove_dir_all(one.path())?;
             continue;
         }
-        let is_late = fit.step != NEXT && team::now() - fit.at > 15;
+        // Until the first version comes, the work is on the other side.
+        let is_here = fit.lead || fit.with == MAIN || fit.round > 0;
+        let is_late = is_here && fit.step != NEXT && team::now() - fit.at > 15;
         if fit.stage == Stage::Working && is_late && !fit.is_running() {
             fit.stage = Stage::Failed;
             fit.error = Some("It stopped before it was finished.".into());
@@ -1048,12 +1050,18 @@ impl Fit {
         Ok(done)
     }
 
-    /// One turn of the side that checks.
-    fn check(&mut self) -> Result<(), Error> {
-        self.step("copying")?;
+    /// Where this person's side of it is, so the result goes back there.
+    fn find_place(&mut self) -> Result<(), Error> {
         let (place, branch) = team::place(Path::new(&self.root), &self.lines)?;
         self.place = place.display().to_string();
         self.branch = branch;
+        Ok(())
+    }
+
+    /// One turn of the side that checks.
+    fn check(&mut self) -> Result<(), Error> {
+        self.step("copying")?;
+        self.find_place()?;
         let repo = Repo::at(Path::new(&self.root))?;
         let joined = self.other.clone();
         let copy = fresh(self, "copy", &joined, &repo)?;
@@ -1512,6 +1520,10 @@ pub fn hear(
         fit.stage = Stage::Question;
     } else if let Some(joined) = word.joined.as_ref().filter(|_| word.round > fit.round) {
         let was_question = fit.stage == Stage::Question;
+        if was_question {
+            // Nothing was checked here, so this is not known yet.
+            fit.find_place().ok()?;
+        }
         fit.add_turn(false, &word.said, word.tests.clone(), word.passed);
         fit.round = word.round;
         joined.clone_into(&mut fit.other);
